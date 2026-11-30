@@ -113,6 +113,9 @@ class MediaPlayer: AVPlayer {
   private var rateObservation: NSKeyValueObservation?
   private var fairPlayHandler: FairPlayStreamHandler?
   private var cmcdLoader: CMCDResourceLoader?
+  /// The CMCD session this player reports under. Shared with whoever created the player, so a
+  /// live stream keeps one `sid` across its countdown, live edge and recording.
+  private(set) var cmcdSession: CMCDSession?
   private var errorLogObserver: NSObjectProtocol?
 
   /// Original (pre-CMCD-rewrite) URL for players backed by a CMCDResourceLoader.
@@ -176,8 +179,13 @@ class MediaPlayer: AVPlayer {
     self.replaceCurrentItem(with: playerItem)
   }
 
-  convenience init(liveURL url: URL, contentId: String, streamType: CMCDSession.StreamType) {
-    let cmcdSession = CMCDSession(contentId: contentId, streamType: streamType)
+  /// Ties a player built without the CMCD loader (FairPlay/VOD) to its CMCD session.
+  func attachCMCDSession(_ session: CMCDSession, streamType: CMCDSession.StreamType) {
+    cmcdSession = session
+    session.attach(to: self, streamType: streamType)
+  }
+
+  convenience init(liveURL url: URL, cmcdSession: CMCDSession, streamType: CMCDSession.StreamType) {
     let loader = CMCDResourceLoader(session: cmcdSession)
     let rewrittenURL = CMCDResourceLoader.rewrite(url)
     let asset = AVURLAsset(url: rewrittenURL)
@@ -187,7 +195,8 @@ class MediaPlayer: AVPlayer {
     self.init(playerItem: item)
     self.cmcdLoader = loader
     self.sourceURL = url
-    cmcdSession.player = self
+    self.cmcdSession = cmcdSession
+    cmcdSession.attach(to: self, streamType: streamType)
     self.replaceCurrentItem(with: item)
   }
   

@@ -47,6 +47,10 @@ final class LivePlaybackController: ObservableObject {
     private let expires: Int64?
     private let playDataLoader: LiveStreamPlayDataLoader
 
+    /// One CMCD session per viewing: the countdown, the live edge and the recording share its `sid`.
+    /// Replaced on ``stop()`` so the next ``start()`` reports as a new session.
+    private(set) var cmcdSession: CMCDSession
+
     private var pollTask: Task<Void, Never>?
     private var isStopped = false
 
@@ -71,6 +75,7 @@ final class LivePlaybackController: ObservableObject {
         self.token = token
         self.expires = expires
         self.playDataLoader = LiveStreamPlayDataLoader(bunnyStreamAPI: bunnyStreamAPI)
+        self.cmcdSession = CMCDSession(contentId: streamId, streamType: .live)
     }
 
     deinit {
@@ -104,6 +109,7 @@ final class LivePlaybackController: ObservableObject {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         lifecycleObservers = []
         state = .loading
+        cmcdSession = CMCDSession(contentId: streamId, streamType: .live)
     }
 }
 
@@ -230,13 +236,13 @@ private extension LivePlaybackController {
                         expires: expires
                     )
                     loadedCustomization = playData.customization
-                    player = MediaPlayer.makeLive(url: playData.playbackURL, seekableWindowSeconds: playData.seekableWindow, contentId: streamId)
+                    player = MediaPlayer.makeLive(url: playData.playbackURL, seekableWindowSeconds: playData.seekableWindow, cmcdSession: cmcdSession)
                 } catch VideoPlayerError.notAvailable {
                     // Refused (403), not merely unavailable — the fallback URL would be refused too.
                     if !isStopped { settleOnNotAvailable() }
                     return
                 } catch {
-                    player = MediaPlayer.makeLive(url: url, seekableWindowSeconds: 0, contentId: streamId)
+                    player = MediaPlayer.makeLive(url: url, seekableWindowSeconds: 0, cmcdSession: cmcdSession)
                 }
                 observeItem(player)
                 if userWantsPlay { player.play() }
@@ -268,7 +274,7 @@ private extension LivePlaybackController {
                 // The real Video carries the recording's resolutions/captions so the quality menu
                 // offers actual renditions instead of only "Auto".
                 video = Video(response: config)
-                player = MediaPlayer.make(video: video, token: token, expires: expires)
+                player = MediaPlayer.make(video: video, token: token, expires: expires, cmcdSession: cmcdSession)
             } catch VideoPlayerError.notAvailable {
                 // Refused (403) — the fallback URL would be refused too.
                 if !isStopped { settleOnNotAvailable() }
@@ -277,7 +283,7 @@ private extension LivePlaybackController {
                 video = Self.liveStubVideo(streamId: streamId, libraryId: libraryId)
                 player = MediaPlayer(
                     liveURL: fallbackURL,
-                    contentId: streamId,
+                    cmcdSession: cmcdSession,
                     streamType: .vod
                 )
             }
