@@ -26,4 +26,27 @@ public enum CMCDConfiguration {
   /// - Note: Applies to the live / non-DRM streaming path that goes through the SDK's resource
   ///   loader. FairPlay-protected VOD always sends the static `CMCD-Session` header only.
   public static var transmissionMode: CMCDTransmissionMode = .query
+
+  /// Whether the player sends CMCD v2 event-mode beacons (playback state, heartbeats, bitrate
+  /// changes, errors) to Bunny Stream analytics. Defaults to `true`.
+  public static var isEventModeEnabled = true
+
+  static let defaultEventEndpoint = URL(string: "https://player.mediadelivery.net/cmcd")!
+
+  /// The event-mode reporter's settings. In DEBUG builds the endpoint can point at a staging
+  /// server through the `BUNNY_CMCD_EVENT_ENDPOINT` environment variable, with basic auth from
+  /// `BUNNY_CMCD_EVENT_AUTH` (`user:password`), e.g. set in the Example-App scheme.
+  static var eventReporterConfiguration: CMCDEventReporter.Configuration {
+    var configuration = CMCDEventReporter.Configuration(endpoint: defaultEventEndpoint)
+    #if DEBUG
+    let environment = ProcessInfo.processInfo.environment
+    if let endpoint = environment["BUNNY_CMCD_EVENT_ENDPOINT"].flatMap(URL.init(string:)) {
+      configuration.endpoint = endpoint
+    }
+    if let credentials = environment["BUNNY_CMCD_EVENT_AUTH"], !credentials.isEmpty {
+      configuration.authorization = "Basic " + Data(credentials.utf8).base64EncodedString()
+    }
+    #endif
+    return configuration
+  }
 }
