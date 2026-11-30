@@ -9,51 +9,56 @@ enum CMCDObjectType: String {
 }
 
 struct CMCDHeaderBuilder {
+    /// CTA-5004 groups request-mode keys into four headers by how often they change.
     static func headers(for session: CMCDSession, objectType: CMCDObjectType) -> [String: String] {
-        var headers: [String: String] = [:]
-        headers["CMCD-Session"] = sessionHeader(session)
-        headers["CMCD-Request"] = requestHeader(session)
-        if session.isBufferStarved { headers["CMCD-Status"] = "bs" }
-        headers["CMCD-Object"] = "ot=\(objectType.rawValue)"
-        return headers
+        let groups: [String: [String: CMCDValue]] = [
+            "CMCD-Session": sessionPairs(session),
+            "CMCD-Request": requestPairs(session),
+            "CMCD-Status": statusPairs(session),
+            "CMCD-Object": objectPairs(objectType)
+        ]
+        // A header whose keys are all absent (e.g. CMCD-Status without `bs`) is not sent.
+        return groups.compactMapValues { pairs in
+            let value = CMCDEncoder.encode(pairs)
+            return value.isEmpty ? nil : value
+        }
     }
 
     /// Static CMCD-Session header only — for assets where per-request injection isn't possible (e.g. VOD + FairPlay).
     static func staticSessionHeaders(for session: CMCDSession) -> [String: String] {
-        ["CMCD-Session": sessionHeader(session)]
-    }
-
-    private static func sessionHeader(_ session: CMCDSession) -> String {
-        [
-            "sid=\"\(session.sessionId)\"",
-            "cid=\"\(session.contentId)\"",
-            "sf=h",
-            "st=\(session.streamType.rawValue)",
-            "v=2"
-        ].joined(separator: ",")
-    }
-
-    private static func requestHeader(_ session: CMCDSession) -> String {
-        var parts = ["bl=\(session.bufferLengthMs)"]
-        if session.isStartup { parts.append("su") }
-        return parts.joined(separator: ",")
+        ["CMCD-Session": CMCDEncoder.encode(sessionPairs(session))]
     }
 
     /// Builds the single combined CMCD value used in query mode: all keys merged into one
     /// comma-separated, alphabetically-sorted list (per CTA-5004), before percent-encoding.
     static func queryValue(for session: CMCDSession, objectType: CMCDObjectType) -> String {
-        var pairs: [String] = []
-        pairs.append("bl=\(session.bufferLengthMs)")
-        if session.isBufferStarved { pairs.append("bs") }
-        pairs.append("cid=\"\(session.contentId)\"")
-        pairs.append("ot=\(objectType.rawValue)")
-        pairs.append("sf=h")
-        pairs.append("sid=\"\(session.sessionId)\"")
-        pairs.append("st=\(session.streamType.rawValue)")
-        if session.isStartup { pairs.append("su") }
-        pairs.append("v=2")
-        // Keys are appended in alphabetical order: bl, bs, cid, ot, sf, sid, st, su, v.
-        return pairs.joined(separator: ",")
+        let pairs = sessionPairs(session)
+            .merging(requestPairs(session)) { current, _ in current }
+            .merging(statusPairs(session)) { current, _ in current }
+            .merging(objectPairs(objectType)) { current, _ in current }
+        return CMCDEncoder.encode(pairs)
+    }
+
+    private static func sessionPairs(_ session: CMCDSession) -> [String: CMCDValue] {
+        [
+            "cid": .string(session.contentId),
+            "sf": .token("h"),
+            "sid": .string(session.sessionId),
+            "st": .token(session.streamType.rawValue),
+            "v": .integer(2)
+        ]
+    }
+
+    private static func requestPairs(_ session: CMCDSession) -> [String: CMCDValue] {
+        ["bl": .integer(session.bufferLengthMs), "su": .boolean(session.isStartup)]
+    }
+
+    private static func statusPairs(_ session: CMCDSession) -> [String: CMCDValue] {
+        ["bs": .boolean(session.isBufferStarved)]
+    }
+
+    private static func objectPairs(_ objectType: CMCDObjectType) -> [String: CMCDValue] {
+        ["ot": .token(objectType.rawValue)]
     }
 
     /// Appends a percent-encoded `CMCD` query parameter to a URL, preserving any existing query.
