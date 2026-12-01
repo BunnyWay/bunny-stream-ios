@@ -112,7 +112,7 @@ class MediaPlayer: AVPlayer {
   private var volumeObservation: NSKeyValueObservation?
   private var rateObservation: NSKeyValueObservation?
   private var fairPlayHandler: FairPlayStreamHandler?
-  private var cmcdLoader: CMCDResourceLoader?
+  private(set) var cmcdLoader: CMCDResourceLoader?
   /// The CMCD session this player reports under. Shared with whoever created the player, so a
   /// live stream keeps one `sid` across its countdown, live edge and recording.
   private(set) var cmcdSession: CMCDSession?

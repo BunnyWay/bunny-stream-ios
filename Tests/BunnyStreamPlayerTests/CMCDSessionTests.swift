@@ -47,21 +47,20 @@ final class CMCDSessionTests: XCTestCase {
 
     // MARK: - Stream type
 
-    func test_reportedStreamType_mapsDVRToLive() {
+    func test_reportedStreamType() {
         XCTAssertEqual(CMCDSession(contentId: "c", streamType: .live).reportedStreamType, .live)
-        XCTAssertEqual(CMCDSession(contentId: "c", streamType: .event).reportedStreamType, .live)
         XCTAssertEqual(CMCDSession(contentId: "c", streamType: .vod).reportedStreamType, .vod)
     }
 
     func test_attach_switchesStreamTypeAndRestartsStartup() {
         let session = CMCDSession(contentId: "c", streamType: .live)
-        session.markStartupComplete()
+        _ = session.flags(for: .video, phase: .playing)
         let player = AVPlayer()
 
         session.attach(to: player, streamType: .vod)
 
         XCTAssertEqual(session.streamType, .vod)
-        XCTAssertTrue(session.isStartup)
+        XCTAssertTrue(session.flags(for: .manifest, phase: .idle).startup)
         XCTAssertTrue(session.player === player)
     }
 
@@ -72,7 +71,8 @@ final class CMCDSessionTests: XCTestCase {
 
         let live = MediaPlayer.makeLive(url: liveURL, seekableWindowSeconds: 30, cmcdSession: session)
         XCTAssertTrue(live.cmcdSession === session)
-        XCTAssertEqual(session.streamType, .event)
+        // DVR live is still `st=l`: Bunny's CDN rejects `e`.
+        XCTAssertEqual(session.streamType, .live)
         XCTAssertTrue(session.player === live)
 
         let recording = MediaPlayer.make(video: video(), cmcdSession: session)

@@ -7,7 +7,7 @@ final class CMCDResourceLoader: NSObject {
     private static let customScheme = "bunnycmcd"
     private static let originalScheme = "https"
 
-    private let session: CMCDSession
+    let session: CMCDSession
     private let urlSession: URLSession
     private var activeTasks: [AVAssetResourceLoadingRequest: URLSessionTask] = [:]
     private var _lastFailedStatusCode: Int?
@@ -90,12 +90,14 @@ private extension CMCDResourceLoader {
     func startLoad(_ loadingRequest: AVAssetResourceLoadingRequest, realURL: URL) {
         let mode = CMCDConfiguration.transmissionMode
         let objectType = CMCDHeaderBuilder.objectType(for: realURL)
+        // One snapshot per request: it consumes a pending `bs`, so headers and query must share it.
+        let cmcdRequest = session.requestData(for: objectType)
 
         // In query mode, CMCD travels as a percent-encoded `CMCD` query parameter on the URL.
         let requestURL = mode.sendsQuery
             ? CMCDHeaderBuilder.appendingCMCDQuery(
                 to: realURL,
-                value: CMCDHeaderBuilder.queryValue(for: session, objectType: objectType)
+                value: CMCDHeaderBuilder.queryValue(for: session, objectType: objectType, request: cmcdRequest)
               )
             : realURL
 
@@ -124,7 +126,7 @@ private extension CMCDResourceLoader {
 
         // Add CMCD headers
         if mode.sendsHeaders {
-            CMCDHeaderBuilder.headers(for: session, objectType: objectType).forEach {
+            CMCDHeaderBuilder.headers(for: session, objectType: objectType, request: cmcdRequest).forEach {
                 urlRequest.setValue($1, forHTTPHeaderField: $0)
             }
         }
@@ -170,8 +172,6 @@ private extension CMCDResourceLoader {
                 responseData = self.rewriteManifest(text, baseURL: realURL).data(using: .utf8) ?? data
             } else {
                 responseData = data
-                // First non-manifest response marks end of startup
-                self.session.markStartupComplete()
             }
 
             // Fill content information using the (potentially rewritten) responseData size

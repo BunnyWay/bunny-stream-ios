@@ -10,11 +10,15 @@ enum CMCDObjectType: String {
 
 struct CMCDHeaderBuilder {
     /// CTA-5004 groups request-mode keys into four headers by how often they change.
-    static func headers(for session: CMCDSession, objectType: CMCDObjectType) -> [String: String] {
+    static func headers(
+        for session: CMCDSession,
+        objectType: CMCDObjectType,
+        request: CMCDRequestData
+    ) -> [String: String] {
         let groups: [String: [String: CMCDValue]] = [
             "CMCD-Session": sessionPairs(session),
-            "CMCD-Request": requestPairs(session),
-            "CMCD-Status": statusPairs(session),
+            "CMCD-Request": requestPairs(request),
+            "CMCD-Status": statusPairs(request),
             "CMCD-Object": objectPairs(objectType)
         ]
         // A header whose keys are all absent (e.g. CMCD-Status without `bs`) is not sent.
@@ -31,10 +35,17 @@ struct CMCDHeaderBuilder {
 
     /// Builds the single combined CMCD value used in query mode: all keys merged into one
     /// comma-separated, alphabetically-sorted list (per CTA-5004), before percent-encoding.
-    static func queryValue(for session: CMCDSession, objectType: CMCDObjectType) -> String {
+    ///
+    /// Request mode is CMCD v1, as agreed with Bunny (v2 is event mode only). v1 is the default
+    /// version, so the payload carries no `v` key.
+    static func queryValue(
+        for session: CMCDSession,
+        objectType: CMCDObjectType,
+        request: CMCDRequestData
+    ) -> String {
         let pairs = sessionPairs(session)
-            .merging(requestPairs(session)) { current, _ in current }
-            .merging(statusPairs(session)) { current, _ in current }
+            .merging(requestPairs(request)) { current, _ in current }
+            .merging(statusPairs(request)) { current, _ in current }
             .merging(objectPairs(objectType)) { current, _ in current }
         return CMCDEncoder.encode(pairs)
     }
@@ -44,17 +55,16 @@ struct CMCDHeaderBuilder {
             "cid": .string(session.contentId),
             "sf": .token("h"),
             "sid": .string(session.sessionId),
-            "st": .token(session.streamType.rawValue),
-            "v": .integer(2)
+            "st": .token(session.streamType.rawValue)
         ]
     }
 
-    private static func requestPairs(_ session: CMCDSession) -> [String: CMCDValue] {
-        ["bl": .integer(session.bufferLengthMs), "su": .boolean(session.isStartup)]
+    private static func requestPairs(_ request: CMCDRequestData) -> [String: CMCDValue] {
+        ["bl": .integer(request.bufferLengthMs), "su": .boolean(request.startup)]
     }
 
-    private static func statusPairs(_ session: CMCDSession) -> [String: CMCDValue] {
-        ["bs": .boolean(session.isBufferStarved)]
+    private static func statusPairs(_ request: CMCDRequestData) -> [String: CMCDValue] {
+        ["bs": .boolean(request.bufferStarved)]
     }
 
     private static func objectPairs(_ objectType: CMCDObjectType) -> [String: CMCDValue] {

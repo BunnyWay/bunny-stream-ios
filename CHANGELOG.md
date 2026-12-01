@@ -26,6 +26,17 @@ All notable changes to Bunny Stream iOS are documented in this file. The format 
 - Fix the package not resolving when pinned to an exact version: TUSKit, Kingfisher and
   SwiftSubtitles were branch dependencies, which SwiftPM rejects under a version pin. They now use
   version ranges (`from: "3.4.3"`, `from: "8.2.0"` and `from: "1.8.2"`).
+- Fix live CMCD values that Bunny's CDN analytics reads from the `CMCD` query parameter:
+  - CMCD on media requests is now CMCD v1, which is what Bunny's CDN reads: the `v=2` key is
+    gone. CMCD v2 is reserved for event mode.
+  - Live streams with a DVR window sent `st=e`, which the CDN rejects. They now send `st=l`.
+  - `su` was set only until the first segment arrived. It now marks requests made before playback
+    starts and while playback waits for data after a seek or a stall.
+  - `bs` was sent on every request, manifests included, whenever AVPlayer's buffer was empty, so
+    the initial load also counted as a stall. It is now sent once, on the first video segment
+    requested after a stall that happens once playback has started.
+- The User-Agent now names the OS version and device model, e.g.
+  `bunny-stream-ios/1.0.0 (mobile; iOS 18.1; iPhone15,2)`.
 
 ## [1.0.0] - Unreleased
 

@@ -2,6 +2,12 @@ import XCTest
 @testable import BunnyStreamAPI
 
 final class SDKInfoTests: XCTestCase {
+  private var details: String {
+    [PlatformInfo.deviceType, PlatformInfo.operatingSystem, PlatformInfo.deviceModel]
+      .compactMap { $0 }
+      .joined(separator: "; ")
+  }
+
   override func tearDown() {
     SDKInfo.configureIntegrator(name: nil, version: nil)
     super.tearDown()
@@ -9,7 +15,7 @@ final class SDKInfoTests: XCTestCase {
 
   func testDefaultUserAgentIdentifiesNativeSDK() {
     XCTAssertTrue(
-      SDKInfo.userAgent.hasSuffix("bunny-stream-ios/1.0.0 (\(PlatformInfo.deviceType))"),
+      SDKInfo.userAgent.hasSuffix("bunny-stream-ios/1.0.0 (\(details))"),
       SDKInfo.userAgent
     )
   }
@@ -24,7 +30,7 @@ final class SDKInfoTests: XCTestCase {
 
     XCTAssertTrue(
       SDKInfo.userAgent.hasSuffix(
-        "bunny-stream-ios/1.0.0 (\(PlatformInfo.deviceType)) bunny-stream-react-native/0.1.1"
+        "bunny-stream-ios/1.0.0 (\(details)) bunny-stream-react-native/0.1.1"
       ),
       SDKInfo.userAgent
     )
@@ -35,7 +41,7 @@ final class SDKInfoTests: XCTestCase {
     SDKInfo.configureIntegrator(name: "  ", version: nil)
 
     XCTAssertTrue(
-      SDKInfo.userAgent.hasSuffix("bunny-stream-ios/1.0.0 (\(PlatformInfo.deviceType))"),
+      SDKInfo.userAgent.hasSuffix("bunny-stream-ios/1.0.0 (\(details))"),
       SDKInfo.userAgent
     )
   }
@@ -56,6 +62,23 @@ final class SDKInfoTests: XCTestCase {
       SDKInfo.makeUserAgent(platformUserAgent: "", deviceType: "mobile", integrator: nil),
       "bunny-stream-ios/1.0.0 (mobile)"
     )
+  }
+
+  func testMakeUserAgentIncludesOperatingSystemAndDeviceModel() {
+    XCTAssertEqual(
+      SDKInfo.makeUserAgent(
+        platformUserAgent: "MyApp/42 CFNetwork/1568.100.1 Darwin/24.0.0",
+        deviceType: "mobile",
+        operatingSystem: "iOS 18.1",
+        deviceModel: "iPhone15,2",
+        integrator: nil
+      ),
+      "MyApp/42 CFNetwork/1568.100.1 Darwin/24.0.0 bunny-stream-ios/1.0.0 (mobile; iOS 18.1; iPhone15,2)"
+    )
+  }
+
+  func testUserAgentNamesOperatingSystem() {
+    XCTAssertTrue(SDKInfo.userAgent.contains("; \(PlatformInfo.operatingSystem)"), SDKInfo.userAgent)
   }
 
   func testDeviceTypeForModel() {
