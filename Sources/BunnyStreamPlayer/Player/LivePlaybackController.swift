@@ -51,6 +51,9 @@ final class LivePlaybackController: ObservableObject {
     /// Replaced on ``stop()`` so the next ``start()`` reports as a new session.
     private(set) var cmcdSession: CMCDSession
 
+    /// The library's pull zone from the last `/play`, for CMCD event-mode beacons.
+    private var pullZoneId: Int64?
+
     private var pollTask: Task<Void, Never>?
     private var isStopped = false
 
@@ -236,18 +239,32 @@ private extension LivePlaybackController {
                         expires: expires
                     )
                     loadedCustomization = playData.customization
-                    player = MediaPlayer.makeLive(url: playData.playbackURL, seekableWindowSeconds: playData.seekableWindow, cmcdSession: cmcdSession)
+                    pullZoneId = playData.pullZoneId ?? pullZoneId
+                    player = MediaPlayer.makeLive(
+                        url: playData.playbackURL,
+                        seekableWindowSeconds: playData.seekableWindow,
+                        cmcdSession: cmcdSession,
+                        pullZoneId: pullZoneId,
+                        videoLibraryId: libraryId
+                    )
                 } catch VideoPlayerError.notAvailable {
                     // Refused (403), not merely unavailable — the fallback URL would be refused too.
                     if !isStopped { settleOnNotAvailable() }
                     return
                 } catch {
-                    player = MediaPlayer.makeLive(url: url, seekableWindowSeconds: 0, cmcdSession: cmcdSession)
+                    player = MediaPlayer.makeLive(
+                        url: url,
+                        seekableWindowSeconds: 0,
+                        cmcdSession: cmcdSession,
+                        pullZoneId: pullZoneId,
+                        videoLibraryId: libraryId
+                    )
                 }
                 observeItem(player)
                 if userWantsPlay { player.play() }
                 await MainActor.run { [weak self] in
-                    guard let self, !self.isStopped else { return }
+                    // Stopped meanwhile: this player is never shown, so it must not report either.
+                    guard let self, !self.isStopped else { return player.stopCMCDEventReporting() }
                     self.teardownCurrentPlayer()
                     if let loadedCustomization { self.customization = loadedCustomization }
                     // Live has no named renditions from /play, so only "Auto" is offered.
@@ -286,11 +303,13 @@ private extension LivePlaybackController {
                     cmcdSession: cmcdSession,
                     streamType: .vod
                 )
+                player.startCMCDEventReporting(pullZoneId: pullZoneId, videoLibraryId: libraryId)
             }
             observeItem(player)
             if userWantsPlay { player.play() }
             await MainActor.run { [weak self] in
-                guard let self, !self.isStopped else { return }
+                // Stopped meanwhile: this player is never shown, so it must not report either.
+                guard let self, !self.isStopped else { return player.stopCMCDEventReporting() }
                 self.teardownCurrentPlayer()
                 self.state = .playable(player, video)
                 // The recording is static — stop the 5s poll. Player-failure recovery still re-polls.
@@ -322,6 +341,7 @@ private extension LivePlaybackController {
     func teardownCurrentPlayer() {
         guard case .playable(let player, _) = state else { return }
         player.pause()
+        player.stopCMCDEventReporting()
         removeItemObservers()
     }
 }

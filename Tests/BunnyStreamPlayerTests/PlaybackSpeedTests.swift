@@ -40,14 +40,21 @@ final class PlaybackSpeedTests: XCTestCase {
         XCTAssertEqual(viewModel.playbackSpeedViewModel.playbackSpeeds.map(\.speed), [0.5, 1, 4])
     }
 
+    func test_video_readsPullZoneIdFromPlayResponse() throws {
+        let response = try decodeResponse(playbackSpeeds: nil, extraFields: "\"pullZoneId\": 4321,")
+        XCTAssertEqual(Video(response: response).pullZoneId, 4321)
+        XCTAssertNil(Video(response: try decodeResponse(playbackSpeeds: nil)).pullZoneId)
+    }
+
     // MARK: - Helpers
 
     /// Minimal `/play` body; `playbackSpeeds` is a raw JSON value, or `nil` to omit the key.
-    private func decodeResponse(playbackSpeeds: String?) throws -> VideoConfigResponse {
+    private func decodeResponse(playbackSpeeds: String?, extraFields: String = "") throws -> VideoConfigResponse {
         let speedsField = playbackSpeeds.map { "\"playbackSpeeds\": \($0)," } ?? ""
         let json = """
         {
           \(speedsField)
+          \(extraFields)
           "video": {
             "guid": "guid", "videoLibraryId": 1, "chapters": [], "moments": [],
             "thumbnailCount": 0, "width": 1920, "height": 1080, "length": 10,

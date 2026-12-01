@@ -1,5 +1,6 @@
 import BunnyStreamAPI
 import Foundation
+import os
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -28,12 +29,16 @@ struct URLSessionBeaconTransport: CMCDBeaconTransport {
 ///
 /// - Records go out at most ``Configuration/flushInterval`` after they are enqueued, sooner when a
 ///   batch fills up or a record asks for an immediate flush (fatal error, end of playback).
-/// - One batch is in flight at a time. A batch that fails on the network, a 5xx or a 429 is retried
-///   with exponential backoff, then dropped; any other 4xx is dropped at once — resending can't help.
+/// - One batch is in flight at a time. A batch that fails on the network, a 5xx, a 408 or a 429 is
+///   retried with exponential backoff, then dropped; any other 4xx is dropped at once — resending
+///   can't help. The collector answers 202 on success and 429 when its buffer is full.
 /// - Everything queued is flushed when the app goes to the background, under a background task.
 /// - Records are only kept in memory: whatever has not been sent when the process dies is lost.
 ///
 /// Thread-safe: every method may be called from any thread. Order of records is preserved.
+///
+/// One reporter per collector address (see ``reporter(for:)``): the address carries the content's
+/// pull zone, so playbacks from different libraries go out in separate batches.
 final class CMCDEventReporter {
     struct Configuration {
         var endpoint: URL
@@ -48,10 +53,34 @@ final class CMCDEventReporter {
         var requestTimeout: TimeInterval = 10
     }
 
-    static let contentType = "text/cmcd"
+    /// What Bunny's collector accepts (CTA-5004-B event mode); any other type is refused with 415.
+    static let contentType = "application/cmcd"
 
-    /// The process-wide reporter, configured from ``CMCDConfiguration``.
-    static let shared = CMCDEventReporter(configuration: CMCDConfiguration.eventReporterConfiguration)
+    /// Every record and delivery problem, in Console.app under category `CMCDBeacon` (debug level
+    /// for records). Records carry no personal data: a random session id, the content id and
+    /// playback figures.
+    static let logger = Logger(subsystem: "net.bunny.BunnyStreamPlayer", category: "CMCDBeacon")
+
+    private static let registryLock = NSLock()
+    private static var reporters: [CMCDEventEndpoint: CMCDEventReporter] = [:]
+
+    /// The process-wide reporter for content in `pullZoneId` / `videoLibraryId`, or `nil` while
+    /// event mode is off. Shared, so records that are still queued outlive the player that made them.
+    static func reporter(pullZoneId: Int64?, videoLibraryId: Int?) -> CMCDEventReporter? {
+        CMCDConfiguration.eventEndpoint(pullZoneId: pullZoneId, videoLibraryId: videoLibraryId)
+            .map(reporter(for:))
+    }
+
+    static func reporter(for endpoint: CMCDEventEndpoint) -> CMCDEventReporter {
+        registryLock.withLock {
+            if let reporter = reporters[endpoint] { return reporter }
+            let reporter = CMCDEventReporter(
+                configuration: Configuration(endpoint: endpoint.url, authorization: endpoint.authorization)
+            )
+            reporters[endpoint] = reporter
+            return reporter
+        }
+    }
 
     let configuration: Configuration
     private let transport: CMCDBeaconTransport
@@ -80,6 +109,8 @@ final class CMCDEventReporter {
 
     /// Queues a record. `flushImmediately` sends it (and anything before it) without waiting.
     func enqueue(_ record: CMCDEventRecord, flushImmediately: Bool = false) {
+        let line = record.encoded
+        Self.logger.debug("event\(flushImmediately ? " (urgent)" : ""): \(line, privacy: .public)")
         queue.async { [self] in
             pending.append(record)
             if pending.count > configuration.maxQueuedRecords {
@@ -149,7 +180,7 @@ private extension CMCDEventReporter {
             completeBatch()
             return
         case .success(let status):
-            retryable = status == 429 || status >= 500 || status == 0
+            retryable = status == 408 || status == 429 || status >= 500 || status == 0
             log("beacon HTTP \(status) (\(batch.count) record(s))")
         case .failure(let error):
             retryable = true
@@ -195,9 +226,7 @@ private extension CMCDEventReporter {
     }
 
     func log(_ message: String) {
-        #if DEBUG
-        print("[BunnyStreamPlayer] CMCD \(message)")
-        #endif
+        Self.logger.notice("\(message, privacy: .public)")
     }
 }
 

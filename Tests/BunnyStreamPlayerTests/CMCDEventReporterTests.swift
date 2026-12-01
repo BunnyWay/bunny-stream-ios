@@ -84,7 +84,7 @@ final class CMCDEventReporterTests: XCTestCase {
         let request = transport.requests[0]
         XCTAssertEqual(request.url, endpoint)
         XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "text/cmcd")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/cmcd")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic abc")
         XCTAssertNotNil(request.value(forHTTPHeaderField: "User-Agent"))
         XCTAssertEqual(transport.bodies[0], record(0).encoded + "\n" + record(1, event: .playState).encoded)
@@ -191,6 +191,16 @@ final class CMCDEventReporterTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 1)
     }
 
+    func test_requestTimeout_isRetried() {
+        let transport = FakeTransport(responses: [.success(408)])
+        let reporter = makeReporter(transport: transport)
+
+        reporter.enqueue(record(0))
+        flushAndWait(reporter)
+
+        XCTAssertEqual(transport.requests.count, 2)
+    }
+
     func test_tooManyRequests_isRetried() {
         let transport = FakeTransport(responses: [.success(429)])
         let reporter = makeReporter(transport: transport)
@@ -203,8 +213,55 @@ final class CMCDEventReporterTests: XCTestCase {
 
     // MARK: - Configuration
 
-    func test_defaultConfiguration_targetsThePlayerPullZone() {
+    override func tearDown() {
+        CMCDConfiguration.isEventModeEnabled = false
+        CMCDConfiguration.eventEndpoint = CMCDConfiguration.defaultEventEndpoint
+        CMCDConfiguration.eventBasicAuth = nil
+        super.tearDown()
+    }
+
+    func test_defaultConfiguration_isOffAndTargetsThePlayerPullZone() {
         XCTAssertEqual(CMCDConfiguration.defaultEventEndpoint.absoluteString, "https://player.mediadelivery.net/cmcd")
-        XCTAssertTrue(CMCDConfiguration.isEventModeEnabled)
+        XCTAssertEqual(CMCDConfiguration.eventEndpoint, CMCDConfiguration.defaultEventEndpoint)
+        XCTAssertFalse(CMCDConfiguration.isEventModeEnabled)
+        XCTAssertNil(CMCDEventReporter.reporter(pullZoneId: 1, videoLibraryId: 2))
+    }
+
+    func test_endpointURL_carriesPullZoneAndLibrary() {
+        let endpoint = CMCDEventEndpoint(endpoint: endpoint, pullZoneId: 123, videoLibraryId: 694192)
+        XCTAssertEqual(endpoint.url.absoluteString, "https://staging.example/cmcd?pullZoneId=123&videoLibraryId=694192")
+    }
+
+    func test_endpointURL_withoutIdsIsTheEndpoint() {
+        XCTAssertEqual(CMCDEventEndpoint(endpoint: endpoint).url, endpoint)
+    }
+
+    func test_endpointURL_keepsParametersTheEndpointAlreadyHas() {
+        let configured = URL(string: "https://staging.example/cmcd?key=1&pullZoneId=9")!
+        let endpoint = CMCDEventEndpoint(endpoint: configured, pullZoneId: 123, videoLibraryId: 5)
+        XCTAssertEqual(endpoint.url.absoluteString, "https://staging.example/cmcd?key=1&pullZoneId=9&videoLibraryId=5")
+    }
+
+    func test_reporter_usesConfiguredEndpointAndBasicAuth() {
+        CMCDConfiguration.isEventModeEnabled = true
+        CMCDConfiguration.eventEndpoint = endpoint
+        CMCDConfiguration.eventBasicAuth = CMCDBasicAuth(user: "user", password: "secret")
+
+        let reporter = CMCDEventReporter.reporter(pullZoneId: 7, videoLibraryId: 8)
+
+        XCTAssertEqual(reporter?.configuration.endpoint.absoluteString, "https://staging.example/cmcd?pullZoneId=7&videoLibraryId=8")
+        XCTAssertEqual(reporter?.configuration.authorization, "Basic " + Data("user:secret".utf8).base64EncodedString())
+        XCTAssertTrue(reporter === CMCDEventReporter.reporter(pullZoneId: 7, videoLibraryId: 8))
+        XCTAssertFalse(reporter === CMCDEventReporter.reporter(pullZoneId: 9, videoLibraryId: 8))
+    }
+
+    func test_reporter_nilForNonHTTPEndpoint() {
+        CMCDConfiguration.isEventModeEnabled = true
+        CMCDConfiguration.eventEndpoint = URL(string: "ftp://staging.example/cmcd")!
+        XCTAssertNil(CMCDEventReporter.reporter(pullZoneId: 1, videoLibraryId: 2))
+    }
+
+    func test_basicAuthDescription_hidesPassword() {
+        XCTAssertFalse(CMCDBasicAuth(user: "user", password: "secret").description.contains("secret"))
     }
 }

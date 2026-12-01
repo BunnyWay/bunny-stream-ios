@@ -106,7 +106,7 @@ class MediaPlayer: AVPlayer {
   /// Boolean flag `true` when item is prepared and can be played
   private(set) var canPlayVideo: Bool = false
   /// Flipped to `true` when trying to start playing but `canPlayVideo` is false
-  private var playWhenReady: Bool = false
+  private(set) var playWhenReady: Bool = false
   private var playerItemObserver: NSKeyValueObservation?
   private var periodicTimeObserver: Any?
   private var volumeObservation: NSKeyValueObservation?
@@ -116,6 +116,8 @@ class MediaPlayer: AVPlayer {
   /// The CMCD session this player reports under. Shared with whoever created the player, so a
   /// live stream keeps one `sid` across its countdown, live edge and recording.
   private(set) var cmcdSession: CMCDSession?
+  /// Sends this player's CMCD event-mode records while event mode is on.
+  private(set) var cmcdPlaybackObserver: CMCDPlaybackObserver?
   private var errorLogObserver: NSObjectProtocol?
 
   /// Original (pre-CMCD-rewrite) URL for players backed by a CMCDResourceLoader.
@@ -179,6 +181,26 @@ class MediaPlayer: AVPlayer {
     self.replaceCurrentItem(with: playerItem)
   }
 
+  /// Starts CMCD event-mode reporting for this player's session when event mode is on.
+  /// Beacons go to the collector under the content's pull zone and library. Idempotent.
+  func startCMCDEventReporting(pullZoneId: Int64?, videoLibraryId: Int?) {
+    guard cmcdPlaybackObserver == nil,
+          let cmcdSession,
+          let reporter = CMCDEventReporter.reporter(pullZoneId: pullZoneId, videoLibraryId: videoLibraryId)
+    else { return }
+    let observer = CMCDPlaybackObserver(player: self, session: cmcdSession) { record, urgent in
+      reporter.enqueue(record, flushImmediately: urgent)
+    }
+    cmcdPlaybackObserver = observer
+    observer.start()
+  }
+
+  /// Stops CMCD event-mode reporting, e.g. when the viewer leaves the player or it is replaced.
+  func stopCMCDEventReporting() {
+    cmcdPlaybackObserver?.stop()
+    cmcdPlaybackObserver = nil
+  }
+
   /// Ties a player built without the CMCD loader (FairPlay/VOD) to its CMCD session.
   func attachCMCDSession(_ session: CMCDSession, streamType: CMCDSession.StreamType) {
     cmcdSession = session
@@ -208,6 +230,7 @@ class MediaPlayer: AVPlayer {
     guard canPlayVideo else {
       setupPlayerItemObserver()
       playWhenReady = true
+      cmcdPlaybackObserver?.playerStateDidChange()
       return
     }
     
@@ -587,6 +610,7 @@ private extension MediaPlayer {
   }
   
   func onStateUpdate() {
+    cmcdPlaybackObserver?.playerStateDidChange()
     delegate?.mediaPlayer(self, didUpdatePlaybackState: state)
     print("Player status: \(state.value)")
     

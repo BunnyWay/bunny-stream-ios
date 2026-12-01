@@ -44,6 +44,7 @@ extension MediaPlayer {
     )
 
     mediaPlayer.attachCMCDSession(cmcdSession, streamType: .vod)
+    mediaPlayer.startCMCDEventReporting(pullZoneId: video.pullZoneId, videoLibraryId: video.libraryId)
 
     Task { try? await subtitlesProvider.loadSubtitles() }
 

@@ -39,7 +39,7 @@ final class CMCDSession {
     private var _streamType: StreamType
     private var hasStartedPlayback = false
     private var stallPending = false
-    private var _nextSequenceNumber = 0
+    private var _nextSequenceNumber = 1
     private weak var _player: AVPlayer?
 
     init(contentId: String, streamType: StreamType, sessionId: String = UUID().uuidString) {
@@ -75,7 +75,7 @@ final class CMCDSession {
         }
     }
 
-    /// The `sn` for the next event-mode record. Starts at 0 and increases by 1 for every record in
+    /// The `sn` for the next event-mode record. Starts at 1 and increases by 1 for every record in
     /// the session, whichever player or event produced it.
     func nextSequenceNumber() -> Int {
         lock.withLock {

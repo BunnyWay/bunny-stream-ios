@@ -29,9 +29,9 @@ final class CMCDSessionTests: XCTestCase {
 
     func test_sequenceNumber_startsAtZeroAndIncrements() {
         let session = CMCDSession(contentId: "c", streamType: .vod)
-        XCTAssertEqual(session.nextSequenceNumber(), 0)
         XCTAssertEqual(session.nextSequenceNumber(), 1)
         XCTAssertEqual(session.nextSequenceNumber(), 2)
+        XCTAssertEqual(session.nextSequenceNumber(), 3)
     }
 
     func test_sequenceNumber_isUniqueUnderConcurrentAccess() {
@@ -42,7 +42,7 @@ final class CMCDSessionTests: XCTestCase {
             let number = session.nextSequenceNumber()
             lock.withLock { numbers.append(number) }
         }
-        XCTAssertEqual(numbers.sorted(), Array(0..<1_000))
+        XCTAssertEqual(numbers.sorted(), Array(1...1_000))
     }
 
     // MARK: - Stream type
