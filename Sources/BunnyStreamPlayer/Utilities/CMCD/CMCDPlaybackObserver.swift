@@ -23,7 +23,7 @@ final class CMCDPlaybackObserver {
     private let now: () -> Int64
     private let failure: (() -> CMCDFailure)?
 
-    private lazy var tracker = CMCDStateTracker { [weak self] _, state, atMs in
+    private lazy var tracker = CMCDStateTracker(initialState: session.reportedState) { [weak self] _, state, atMs in
         self?.stateDidChange(to: state, atMs: atMs)
     }
 
@@ -178,6 +178,7 @@ private extension CMCDPlaybackObserver {
     }
 
     func stateDidChange(to state: CMCDPlayerState, atMs: Int64) {
+        session.reportedState = state
         emit(.playState, state: state, atMs: atMs, urgent: true)
         guard state == .fatalError else { return }
         let details = failure?() ?? player?.cmcdFailure ?? CMCDFailure()

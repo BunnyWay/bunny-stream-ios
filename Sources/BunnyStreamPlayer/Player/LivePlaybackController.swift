@@ -53,6 +53,13 @@ final class LivePlaybackController: ObservableObject {
 
     /// The library's pull zone from the last `/play`, for CMCD event-mode beacons.
     private var pullZoneId: Int64?
+    private var isFetchingPullZoneId = false
+
+    /// CMCD `ce` "waiting" records while the stream has not started (offline, countdown, trailer).
+    private lazy var cmcdWaiting = CMCDWaitingReporter { [weak self] record, _ in
+        guard let self else { return }
+        CMCDEventReporter.reporter(pullZoneId: pullZoneId, videoLibraryId: libraryId)?.enqueue(record)
+    }
 
     private var pollTask: Task<Void, Never>?
     private var isStopped = false
@@ -109,6 +116,7 @@ final class LivePlaybackController: ObservableObject {
         pollTask = nil
         removeItemObservers()
         teardownCurrentPlayer()
+        cmcdWaiting.stop()
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         lifecycleObservers = []
         state = .loading
@@ -191,6 +199,7 @@ extension LivePlaybackController {
 
 private extension LivePlaybackController {
     func apply(displayState: LiveStreamDisplayState) {
+        updateCMCDWaiting(for: displayState)
         switch displayState {
         case .playable(let url, let isVodRecording):
             handlePlayable(url: url, isVodRecording: isVodRecording)
@@ -207,6 +216,33 @@ private extension LivePlaybackController {
             isStopped = true
             teardownCurrentPlayer()
             state = .error(message: message, thumbnailUrl: thumbnailUrl)
+        }
+    }
+
+    /// Reports the stream as waiting while it has not started: offline because it is not active yet,
+    /// counting down, or showing its trailer. An ended or failed stream is not waiting.
+    func updateCMCDWaiting(for displayState: LiveStreamDisplayState) {
+        let isWaiting: Bool
+        switch displayState {
+        case .countdown, .trailer: isWaiting = true
+        case .offline(let message, _): isWaiting = message == .notActive
+        case .playable, .error: isWaiting = false
+        }
+        guard isWaiting, CMCDConfiguration.isEventModeEnabled else { return cmcdWaiting.stop() }
+        fetchPullZoneIdIfNeeded()
+        cmcdWaiting.setWaiting(true, session: cmcdSession)
+    }
+
+    /// `/play` is otherwise loaded only once the stream plays, but waiting beacons need the pull
+    /// zone too. Best effort: without it the collector still gets the library.
+    func fetchPullZoneIdIfNeeded() {
+        guard pullZoneId == nil, !isFetchingPullZoneId else { return }
+        isFetchingPullZoneId = true
+        Task { [weak self] in
+            guard let self else { return }
+            let playData = try? await playDataLoader.load(libraryId: libraryId, streamId: streamId, token: token, expires: expires)
+            isFetchingPullZoneId = false
+            if pullZoneId == nil { pullZoneId = playData?.pullZoneId }
         }
     }
 

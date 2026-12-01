@@ -40,6 +40,7 @@ final class CMCDSession {
     private var hasStartedPlayback = false
     private var stallPending = false
     private var _nextSequenceNumber = 1
+    private var _reportedState: CMCDPlayerState?
     private weak var _player: AVPlayer?
 
     init(contentId: String, streamType: StreamType, sessionId: String = UUID().uuidString) {
@@ -82,6 +83,14 @@ final class CMCDSession {
             defer { _nextSequenceNumber += 1 }
             return _nextSequenceNumber
         }
+    }
+
+    /// The `sta` the session last reported. Kept here, not by a player, so a player that takes over
+    /// the session (a rebuilt live player, the recording) continues from it instead of starting
+    /// again from `s`. Cleared while the session waits for a live stream to start.
+    var reportedState: CMCDPlayerState? {
+        get { lock.withLock { _reportedState } }
+        set { lock.withLock { _reportedState = newValue } }
     }
 
     /// Values for one request. Call once per request: it consumes a pending `bs`.

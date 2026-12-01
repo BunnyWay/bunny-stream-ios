@@ -9,6 +9,27 @@ All notable changes to Bunny Stream iOS are documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- CMCD v2 event mode: with `CMCDConfiguration.isEventModeEnabled = true` the players send Common
+  Media Client Data beacons to Bunny's collector:
+  - play state changes (`ps`), debounced by 500 ms;
+  - a heartbeat every 30 s (`t`), also while paused;
+  - bitrate changes (`bc`);
+  - fatal errors (`e`), with the error code (`ec`) and the HTTP status of a failed request (`rc`);
+  - while a live stream has not started yet (countdown, trailer, offline), a `waiting` event
+    every 30 s.
+
+  A playback's beacons and its media requests share one session id. A live stream keeps one
+  session from waiting through playback and the recording, including rebuilt players. Beacons are
+  batched, retried when they fail, capped at 500 queued records and flushed when the app goes to
+  the background. They carry the library's pull zone and library id. Off by default;
+  `CMCDConfiguration.eventEndpoint` and `eventBasicAuth` point it at another collector, such as a
+  staging one. Every record is logged under the `CMCDBeacon` category in Console.app. The
+  behaviour matches the Android SDK.
+- `pullZoneId` on `BunnyLiveStreamPlayData` and `LiveStreamPlayData`: the library's pull zone, as
+  the `/play` endpoints return it.
+
 ### Fixed
 
 - Fix the playback speed menu ignoring the library's Player > Playback speed setting. It was

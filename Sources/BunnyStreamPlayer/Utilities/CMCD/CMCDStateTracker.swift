@@ -47,10 +47,13 @@ final class CMCDStateTracker {
     private var pending: CMCDPlayerState?
     private var pendingSinceMs: Int64 = 0
 
+    /// - Parameter initialState: the state already reported in this session, by an earlier player.
     init(
+        initialState: CMCDPlayerState? = nil,
         debounceMs: Int64 = CMCDStateTracker.defaultDebounceMs,
         onStateChange: @escaping (_ from: CMCDPlayerState?, _ to: CMCDPlayerState, _ atMs: Int64) -> Void
     ) {
+        self.state = initialState
         self.debounceMs = debounceMs
         self.onStateChange = onStateChange
     }

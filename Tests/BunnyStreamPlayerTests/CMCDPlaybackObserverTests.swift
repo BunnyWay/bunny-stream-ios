@@ -92,6 +92,27 @@ final class CMCDPlaybackObserverTests: XCTestCase {
         XCTAssertEqual(sent.last?.record.timestamp, changedAt)
     }
 
+    // MARK: - Session continuity
+
+    func test_newPlayerInTheSession_continuesFromTheReportedState() {
+        let (first, session) = makeObserver(streamType: .live)
+        first.update(with: facts(isPlaying: true))
+        XCTAssertEqual(session.reportedState, .playing)
+
+        let second = CMCDPlaybackObserver(
+            player: player,
+            session: session,
+            send: { [unowned self] record, urgent in sent.append((record, urgent)) },
+            now: { [unowned self] in clock }
+        )
+        // Still playing on the rebuilt player: nothing to report, and no fresh `s`.
+        second.update(with: facts(isPlaying: true))
+        second.sendHeartbeat()
+
+        XCTAssertEqual(sent.map(\.record.event), [.playState, .timeInterval])
+        XCTAssertEqual(sent.map(\.record.sequenceNumber), [1, 2])
+    }
+
     // MARK: - e
 
     func test_fatalError_sendsPlayStateThenError_bothUrgent() {

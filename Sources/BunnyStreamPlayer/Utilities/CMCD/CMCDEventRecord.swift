@@ -36,7 +36,8 @@ enum CMCDPlayerState: String {
 
 /// One event-mode record: a single line of a beacon POSTed to Bunny's `/cmcd` endpoint.
 ///
-/// Required on every record: `sid`, `cid`, `e`, `ts`, `sta`, `st`. Integer times (`ts`, `pt`, `bl`)
+/// Required on every record: `sid`, `cid`, `e`, `ts`, `sta`, `st` — except `sta` on a `ce` "waiting"
+/// record, which describes no playback (Bunny's spec, as the Android SDK sends it). Integer times (`ts`, `pt`, `bl`)
 /// are milliseconds and bitrates (`br`, `mtp`) are kbps. Per CMCD v2, `bl`, `br` and `mtp` are
 /// inner lists and `ec` is an inner list of strings.
 struct CMCDEventRecord: Equatable {
@@ -45,7 +46,8 @@ struct CMCDEventRecord: Equatable {
     var timestamp: Int64
     var sessionId: String
     var contentId: String
-    var state: CMCDPlayerState
+    /// `sta`; `nil` only on a record that describes no playback (`ce` "waiting").
+    var state: CMCDPlayerState?
     var streamType: CMCDStreamType
     /// Monotonic counter, per session, across every record sent.
     var sequenceNumber: Int?
@@ -71,7 +73,7 @@ struct CMCDEventRecord: Equatable {
         pairs["sf"] = .token("h")
         pairs["sid"] = .string(sessionId)
         pairs["st"] = .token(streamType.rawValue)
-        pairs["sta"] = .token(state.rawValue)
+        if let state { pairs["sta"] = .token(state.rawValue) }
         pairs["ts"] = .integer(timestamp)
         pairs["v"] = .integer(Self.version)
         if let sequenceNumber { pairs["sn"] = .integer(sequenceNumber) }

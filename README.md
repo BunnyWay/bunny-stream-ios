@@ -305,6 +305,35 @@ struct VideoPlayerDemoView: View {
 }
 ```
 
+#### Playback analytics (CMCD)
+
+The players send [Common Media Client Data](https://cdn.cta.tech/cta/media/media/resources/standards/pdfs/cta-5004-final.pdf)
+(CTA-5004) so Bunny can measure playback quality. CMCD carries no personal data: a random
+per-playback session id, the video or stream id and playback figures (buffer, bitrate, player
+state).
+
+- **Request mode** (always on): a `CMCD=` query parameter, CMCD v1, on live manifest and segment
+  requests. VOD sends a static `CMCD-Session` header instead.
+- **Event mode** (off by default): CMCD v2 beacons to Bunny's collector with play state changes,
+  a heartbeat every 30 s, bitrate changes, fatal errors and, while a live stream has not started
+  yet, a `waiting` event every 30 s. Request and event records of one playback share a session id.
+
+Turn event mode on once, before playback starts:
+
+```swift
+import BunnyStreamPlayer
+
+CMCDConfiguration.isEventModeEnabled = true
+
+// Only to point beacons at another collector, such as a staging one Bunny gives you:
+CMCDConfiguration.eventEndpoint = URL(string: "https://collector.example.com/cmcd")!
+CMCDConfiguration.eventBasicAuth = CMCDBasicAuth(user: "user", password: "password")
+```
+
+Beacons are batched, retried on failure and flushed when the app goes to the background. Every
+record is logged in Console.app under the subsystem `net.bunny.BunnyStreamPlayer`, category
+`CMCDBeacon` (debug level). The Example App has the same settings in *BunnyStream Configuration*.
+
 ### 4. BunnyStreamCameraUpload
 
 ```swift
