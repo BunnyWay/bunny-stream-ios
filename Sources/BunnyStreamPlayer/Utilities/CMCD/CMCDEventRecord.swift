@@ -55,6 +55,8 @@ struct CMCDEventRecord: Equatable {
     var bitrateKbps: Int?
     var measuredThroughputKbps: Int?
     var errorCode: String?
+    /// HTTP status of the request that failed, on an `e` (error) record.
+    var responseCode: Int?
     /// Name of a custom (`ce`) event.
     var customEventName: String?
     /// Further keys (optional ones such as `pr` or `bg`). They never override the typed fields above.
@@ -78,6 +80,7 @@ struct CMCDEventRecord: Equatable {
         if let bitrateKbps { pairs["br"] = .innerList([.integer(bitrateKbps)]) }
         if let measuredThroughputKbps { pairs["mtp"] = .innerList([.integer(measuredThroughputKbps)]) }
         if let errorCode { pairs["ec"] = .innerList([.string(errorCode)]) }
+        if let responseCode { pairs["rc"] = .integer(responseCode) }
         if let customEventName { pairs["cen"] = .string(customEventName) }
         return pairs
     }
@@ -88,5 +91,33 @@ struct CMCDEventRecord: Equatable {
     /// A beacon body: one record per line.
     static func encodeBatch(_ records: [CMCDEventRecord]) -> String {
         records.map(\.encoded).joined(separator: "\n")
+    }
+}
+
+/// The `ec` and `rc` of an `e` (error) record.
+struct CMCDFailure: Equatable {
+    var errorCode: String?
+    var responseCode: Int?
+
+    /// `ec` for an error: `<domain>:<code>` of the innermost error it wraps, which is where
+    /// AVFoundation puts the cause (e.g. `CoreMediaErrorDomain:-12660` for an HTTP 403, or
+    /// `NSURLErrorDomain:-1009` offline). The SDK's own errors are named by their case, e.g.
+    /// `VideoPlayerError.notAvailable`. `nil` without an error.
+    static func errorCode(for error: Error?) -> String? {
+        guard let error else { return nil }
+        if let playerError = error as? VideoPlayerError {
+            return "VideoPlayerError.\(playerError)"
+        }
+        var innermost = error as NSError
+        while let underlying = innermost.userInfo[NSUnderlyingErrorKey] as? NSError {
+            innermost = underlying
+        }
+        return "\(innermost.domain):\(innermost.code)"
+    }
+
+    /// The first value that is an HTTP error status (400–599). The SDK's loaders see the real
+    /// response; AVFoundation's error log reports one only for the requests it made itself.
+    static func httpStatus(_ candidates: Int?...) -> Int? {
+        candidates.lazy.compactMap { $0 }.first { (400...599).contains($0) }
     }
 }

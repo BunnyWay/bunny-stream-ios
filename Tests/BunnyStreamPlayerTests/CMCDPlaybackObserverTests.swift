@@ -14,13 +14,17 @@ final class CMCDPlaybackObserverTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeObserver(streamType: CMCDSession.StreamType = .vod) -> (CMCDPlaybackObserver, CMCDSession) {
+    private func makeObserver(
+        streamType: CMCDSession.StreamType = .vod,
+        failure: CMCDFailure? = nil
+    ) -> (CMCDPlaybackObserver, CMCDSession) {
         let session = CMCDSession(contentId: "video-1", streamType: streamType, sessionId: "sid-1")
         let observer = CMCDPlaybackObserver(
             player: player,
             session: session,
             send: { [unowned self] record, urgent in sent.append((record, urgent)) },
-            now: { [unowned self] in clock }
+            now: { [unowned self] in clock },
+            failure: failure.map { failure in { failure } }
         )
         return (observer, session)
     }
@@ -86,6 +90,54 @@ final class CMCDPlaybackObserverTests: XCTestCase {
 
         XCTAssertEqual(sent.map(\.record.state), [.playing, .paused])
         XCTAssertEqual(sent.last?.record.timestamp, changedAt)
+    }
+
+    // MARK: - e
+
+    func test_fatalError_sendsPlayStateThenError_bothUrgent() {
+        let (observer, _) = makeObserver(failure: CMCDFailure(errorCode: "CoreMediaErrorDomain:-12660", responseCode: 403))
+        observer.update(with: facts(isPlaying: true))
+
+        observer.update(with: CMCDPlayerFacts(wantsToPlay: true, phase: .ready, hasStarted: true, hasFailed: true))
+
+        XCTAssertEqual(sent.map(\.record.event), [.playState, .playState, .error])
+        XCTAssertEqual(sent.map(\.record.state), [.playing, .fatalError, .fatalError])
+        XCTAssertEqual(sent.map(\.urgent), [true, true, true])
+        XCTAssertEqual(sent.last?.record.errorCode, "CoreMediaErrorDomain:-12660")
+        XCTAssertEqual(sent.last?.record.responseCode, 403)
+        XCTAssertEqual(sent.map(\.record.sequenceNumber), [1, 2, 3])
+        XCTAssertTrue(sent.last?.record.encoded.contains("ec=(\"CoreMediaErrorDomain:-12660\")") == true)
+        XCTAssertTrue(sent.last?.record.encoded.contains("rc=403") == true)
+    }
+
+    func test_playStateRecords_carryNoErrorKeys() {
+        let (observer, _) = makeObserver(failure: CMCDFailure(errorCode: "x", responseCode: 500))
+        observer.update(with: facts(isPlaying: true))
+        XCTAssertNil(sent.first?.record.errorCode)
+        XCTAssertNil(sent.first?.record.responseCode)
+    }
+
+    // MARK: - bc
+
+    func test_bitrateChange_sendsNewBitrate_butNotTheFirstOne() {
+        let (observer, _) = makeObserver()
+        observer.update(with: facts(isPlaying: true))
+
+        observer.variantBitrateDidChange(toKbps: 2_500)
+        observer.variantBitrateDidChange(toKbps: 2_500)
+        observer.variantBitrateDidChange(toKbps: 5_000)
+
+        XCTAssertEqual(sent.map(\.record.event), [.playState, .bitrateChange])
+        XCTAssertEqual(sent.last?.record.bitrateKbps, 5_000)
+        XCTAssertEqual(sent.last?.urgent, false)
+        XCTAssertTrue(sent.last?.record.encoded.contains("br=(5000)") == true)
+    }
+
+    func test_bitrateChange_beforeTheFirstState_isNotSent() {
+        let (observer, _) = makeObserver()
+        observer.variantBitrateDidChange(toKbps: 2_500)
+        observer.variantBitrateDidChange(toKbps: 5_000)
+        XCTAssertTrue(sent.isEmpty)
     }
 
     // MARK: - t

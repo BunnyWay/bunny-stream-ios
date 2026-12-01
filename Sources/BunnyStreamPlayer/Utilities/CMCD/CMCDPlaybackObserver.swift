@@ -1,10 +1,14 @@
 import AVFoundation
 import Foundation
 
-/// Reports one player's playback as CMCD v2 event-mode records: a `ps` (play state) record on every
-/// debounced `sta` change and a `t` heartbeat every 30 s while playback is active, paused included.
+/// Reports one player's playback as CMCD v2 event-mode records:
+/// - `ps` (play state) on every debounced `sta` change, sent at once;
+/// - `e` (error) right after the `ps` of a fatal error, with `ec` and `rc`, sent at once;
+/// - `bc` (bitrate change) when the player switches to a variant with another bitrate;
+/// - `t` (heartbeat) every 30 s while playback is active, paused included.
 ///
-/// Observes the player itself (KVO on `timeControlStatus` and the item status, playhead jumps, and
+/// Observes the player itself (KVO on `timeControlStatus` and the item status, playhead jumps,
+/// access log entries, and
 /// ``MediaPlayer/state`` through ``playerStateDidChange()``), not its delegate, so the integrator's
 /// delegate is left alone. Owned by the player: ``stop()`` it when the viewer leaves the player, so
 /// beacons stop with playback.
@@ -17,14 +21,18 @@ final class CMCDPlaybackObserver {
     private let session: CMCDSession
     private let send: (_ record: CMCDEventRecord, _ urgent: Bool) -> Void
     private let now: () -> Int64
+    private let failure: (() -> CMCDFailure)?
 
     private lazy var tracker = CMCDStateTracker { [weak self] _, state, atMs in
-        self?.emit(.playState, state: state, atMs: atMs, urgent: true)
+        self?.stateDidChange(to: state, atMs: atMs)
     }
 
     private var isRunning = false
     private var observations: [NSKeyValueObservation] = []
     private var timeJumpObserver: NSObjectProtocol?
+    private var accessLogObserver: NSObjectProtocol?
+    /// The bitrate of the variant being played, in kbps; `nil` until the access log names one.
+    private var variantBitrateKbps: Int?
     private var heartbeat: Timer?
     private var pendingTick: DispatchWorkItem?
     private var hasStarted = false
@@ -33,16 +41,19 @@ final class CMCDPlaybackObserver {
     /// - Parameters:
     ///   - send: receives each record, and whether it should go out at once (`ps`).
     ///   - now: wall-clock time in ms since the Unix epoch.
+    ///   - failure: the `ec` / `rc` of a fatal error; read from the player when `nil`.
     init(
         player: MediaPlayer,
         session: CMCDSession,
         send: @escaping (_ record: CMCDEventRecord, _ urgent: Bool) -> Void,
-        now: @escaping () -> Int64 = CMCDPlaybackObserver.currentTimeMs
+        now: @escaping () -> Int64 = CMCDPlaybackObserver.currentTimeMs,
+        failure: (() -> CMCDFailure)? = nil
     ) {
         self.player = player
         self.session = session
         self.send = send
         self.now = now
+        self.failure = failure
     }
 
     deinit {
@@ -71,6 +82,13 @@ final class CMCDPlaybackObserver {
             ) { [weak self] notification in
                 self?.playheadDidJump(item: notification.object as? AVPlayerItem)
             }
+            accessLogObserver = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.newAccessLogEntryNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                self?.accessLogDidChange(item: notification.object as? AVPlayerItem)
+            }
             let timer = Timer(timeInterval: Self.heartbeatInterval, repeats: true) { [weak self] _ in
                 self?.sendHeartbeat()
             }
@@ -97,6 +115,15 @@ final class CMCDPlaybackObserver {
     /// Feeds facts as if read from the player.
     func update(with facts: CMCDPlayerFacts) {
         schedule(tracker.onFacts(facts, nowMs: now()))
+    }
+
+    /// The player now plays a variant of `kbps`. The first bitrate is where playback starts, not a
+    /// change; any other one is a `bc` record carrying the new bitrate.
+    func variantBitrateDidChange(toKbps kbps: Int) {
+        let previous = variantBitrateKbps
+        variantBitrateKbps = kbps
+        guard let previous, previous != kbps, let state = tracker.state else { return }
+        emit(.bitrateChange, state: state, atMs: now(), urgent: false, bitrateKbps: kbps)
     }
 
     /// The 30 s heartbeat: a `t` record while a playback is active.
@@ -150,6 +177,20 @@ private extension CMCDPlaybackObserver {
         )
     }
 
+    func stateDidChange(to state: CMCDPlayerState, atMs: Int64) {
+        emit(.playState, state: state, atMs: atMs, urgent: true)
+        guard state == .fatalError else { return }
+        let details = failure?() ?? player?.cmcdFailure ?? CMCDFailure()
+        emit(.error, state: state, atMs: atMs, urgent: true, failure: details)
+    }
+
+    func accessLogDidChange(item: AVPlayerItem?) {
+        guard isRunning, let item, item === player?.currentItem,
+              let event = item.accessLog()?.events.last,
+              let kbps = Self.kbps(event.indicatedBitrate) else { return }
+        variantBitrateDidChange(toKbps: kbps)
+    }
+
     func playheadDidJump(item: AVPlayerItem?) {
         guard isRunning, let player, item === player.currentItem else { return }
         // Before the first frame a jump is the item settling on its start position (the live edge),
@@ -177,6 +218,8 @@ private extension CMCDPlaybackObserver {
         observations = []
         timeJumpObserver.map(NotificationCenter.default.removeObserver)
         timeJumpObserver = nil
+        accessLogObserver.map(NotificationCenter.default.removeObserver)
+        accessLogObserver = nil
         heartbeat?.invalidate()
         heartbeat = nil
         pendingTick?.cancel()
@@ -191,7 +234,14 @@ private extension CMCDPlaybackObserver {
 // MARK: - Records
 
 private extension CMCDPlaybackObserver {
-    func emit(_ event: CMCDEventType, state: CMCDPlayerState, atMs: Int64, urgent: Bool) {
+    func emit(
+        _ event: CMCDEventType,
+        state: CMCDPlayerState,
+        atMs: Int64,
+        urgent: Bool,
+        bitrateKbps: Int? = nil,
+        failure: CMCDFailure? = nil
+    ) {
         var record = CMCDEventRecord(
             event: event,
             timestamp: atMs,
@@ -210,6 +260,9 @@ private extension CMCDPlaybackObserver {
                 record.measuredThroughputKbps = Self.kbps(access.observedBitrate).map(Self.roundedToHundred)
             }
         }
+        if let bitrateKbps { record.bitrateKbps = bitrateKbps }
+        record.errorCode = failure?.errorCode
+        record.responseCode = failure?.responseCode
         send(record, urgent)
     }
 }

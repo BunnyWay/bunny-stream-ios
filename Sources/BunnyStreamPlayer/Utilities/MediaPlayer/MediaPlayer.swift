@@ -195,6 +195,24 @@ class MediaPlayer: AVPlayer {
     observer.start()
   }
 
+  /// What a CMCD `e` (error) record says about this player's failure: `ec`, the most specific error
+  /// behind it, and `rc`, the HTTP status of the request that failed, when one did.
+  var cmcdFailure: CMCDFailure {
+    let error = currentItem?.error ?? {
+      if case .failed(let error) = state { return error }
+      return nil
+    }()
+    let logStatus = currentItem?.errorLog()?.events.last.map(\.errorStatusCode)
+    return CMCDFailure(
+      errorCode: CMCDFailure.errorCode(for: error),
+      responseCode: CMCDFailure.httpStatus(
+        cmcdLoader?.lastFailedStatusCode,
+        fairPlayHandler?.lastFailedStatusCode,
+        logStatus
+      )
+    )
+  }
+
   /// Stops CMCD event-mode reporting, e.g. when the viewer leaves the player or it is replaced.
   func stopCMCDEventReporting() {
     cmcdPlaybackObserver?.stop()
