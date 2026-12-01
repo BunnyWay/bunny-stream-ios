@@ -103,6 +103,81 @@ final class CMCDRequestModeTests: XCTestCase {
         XCTAssertFalse(CMCDHeaderBuilder.staticSessionHeaders(for: session).values.contains { $0.contains("v=") })
     }
 
+    // MARK: - br / d
+
+    /// The keys of a payload, so `d` is not found inside `sid`.
+    private func keys(_ value: String) -> Set<String> {
+        Set(value.split(separator: ",").map { String($0.split(separator: "=").first ?? "") })
+    }
+
+    private func value(_ objectType: CMCDObjectType, bitrate: Int? = 5_000, duration: Int? = 4_000) -> String {
+        var request = CMCDRequestData(bufferLengthMs: 0, bufferStarved: false, startup: false)
+        request.bitrateKbps = bitrate
+        request.objectDurationMs = duration
+        return CMCDHeaderBuilder.queryValue(for: makeSession(), objectType: objectType, request: request)
+    }
+
+    func test_videoSegment_carriesBitrateAndDuration_inKeyOrder() {
+        let session = makeSession()
+        var request = CMCDRequestData(bufferLengthMs: 1200, bufferStarved: false, startup: false)
+        request.bitrateKbps = 5_000
+        request.objectDurationMs = 4_000
+        XCTAssertEqual(
+            CMCDHeaderBuilder.queryValue(for: session, objectType: .video, request: request),
+            "bl=1200,br=5000,cid=\"video-id\",d=4000,ot=v,sf=h,sid=\"\(session.sessionId)\",st=l"
+        )
+    }
+
+    func test_initSegment_carriesBitrateButNoDuration() {
+        let value = value(.initSegment)
+        XCTAssertTrue(value.contains("br=5000"))
+        XCTAssertFalse(keys(value).contains("d"))
+    }
+
+    func test_audioSegment_carriesBitrateAndDuration() {
+        let value = value(.audio)
+        XCTAssertTrue(value.contains("br=5000"))
+        XCTAssertTrue(value.contains("d=4000"))
+    }
+
+    func test_manifest_carriesNeitherBitrateNorDuration() {
+        let keys = keys(value(.manifest))
+        XCTAssertFalse(keys.contains("br"))
+        XCTAssertFalse(keys.contains("d"))
+    }
+
+    func test_unknownOrZeroValues_areLeftOut() {
+        XCTAssertTrue(keys(value(.video, bitrate: nil, duration: nil)).isDisjoint(with: ["br", "d"]))
+        XCTAssertTrue(keys(value(.video, bitrate: 0, duration: 0)).isDisjoint(with: ["br", "d"]))
+    }
+
+    func test_headers_putBitrateAndDurationInTheObjectHeader() {
+        var request = CMCDRequestData(bufferLengthMs: 0, bufferStarved: false, startup: false)
+        request.bitrateKbps = 5_000
+        request.objectDurationMs = 4_000
+        let headers = CMCDHeaderBuilder.headers(for: makeSession(), objectType: .video, request: request)
+        XCTAssertEqual(headers["CMCD-Object"], "br=5000,d=4000,ot=v")
+    }
+
+    // MARK: - mtp / rounding
+
+    func test_throughputAndBufferLength_areRoundedToHundreds() {
+        var request = CMCDRequestData(bufferLengthMs: 21_349, bufferStarved: false, startup: false)
+        request.measuredThroughputKbps = 7_650
+        let value = CMCDHeaderBuilder.queryValue(for: makeSession(), objectType: .manifest, request: request)
+        XCTAssertTrue(value.hasPrefix("bl=21300,"))
+        XCTAssertTrue(value.contains(",mtp=7700,"))
+    }
+
+    func test_throughput_goesOnEveryRequestOnceMeasured() {
+        var request = CMCDRequestData(bufferLengthMs: 0, bufferStarved: false, startup: false)
+        XCTAssertFalse(keys(CMCDHeaderBuilder.queryValue(for: makeSession(), objectType: .video, request: request)).contains("mtp"))
+        request.measuredThroughputKbps = 3_000
+        XCTAssertTrue(keys(CMCDHeaderBuilder.queryValue(for: makeSession(), objectType: .manifest, request: request)).contains("mtp"))
+        let headers = CMCDHeaderBuilder.headers(for: makeSession(), objectType: .video, request: request)
+        XCTAssertEqual(headers["CMCD-Request"], "bl=0,mtp=3000")
+    }
+
     func test_headers_carryFlags() {
         let request = CMCDRequestData(bufferLengthMs: 500, bufferStarved: true, startup: true)
         let headers = CMCDHeaderBuilder.headers(for: makeSession(), objectType: .video, request: request)

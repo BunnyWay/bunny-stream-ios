@@ -8,6 +8,10 @@ final class CMCDResourceLoader: NSObject {
     private static let originalScheme = "https"
 
     let session: CMCDSession
+    /// Bitrates and segment durations from the playlists this loader passed through (`br`, `d`).
+    let segmentIndex = CMCDSegmentIndex()
+    /// Throughput measured on this loader's media downloads (`mtp`).
+    let throughput = CMCDThroughputEstimator()
     private let urlSession: URLSession
     private var activeTasks: [AVAssetResourceLoadingRequest: URLSessionTask] = [:]
     private var _lastFailedStatusCode: Int?
@@ -91,7 +95,10 @@ private extension CMCDResourceLoader {
         let mode = CMCDConfiguration.transmissionMode
         let objectType = CMCDHeaderBuilder.objectType(for: realURL)
         // One snapshot per request: it consumes a pending `bs`, so headers and query must share it.
-        let cmcdRequest = session.requestData(for: objectType)
+        var cmcdRequest = session.requestData(for: objectType)
+        cmcdRequest.bitrateKbps = segmentIndex.bitrateKbps(for: realURL)
+        cmcdRequest.objectDurationMs = segmentIndex.durationMs(for: realURL)
+        cmcdRequest.measuredThroughputKbps = throughput.estimateKbps
 
         // In query mode, CMCD travels as a percent-encoded `CMCD` query parameter on the URL.
         let requestURL = mode.sendsQuery
@@ -131,6 +138,7 @@ private extension CMCDResourceLoader {
             }
         }
 
+        let startedAt = DispatchTime.now().uptimeNanoseconds
         let task = urlSession.dataTask(with: urlRequest) { [weak self] data, response, error in
             guard let self else { return }
             self.lock.lock()
@@ -169,9 +177,14 @@ private extension CMCDResourceLoader {
                 || (httpResponse.mimeType ?? "").contains("mpegurl")
             let responseData: Data
             if isManifest, let text = String(data: data, encoding: .utf8) {
+                self.segmentIndex.record(playlist: text, url: realURL)
                 responseData = self.rewriteManifest(text, baseURL: realURL).data(using: .utf8) ?? data
             } else {
                 responseData = data
+                if [.video, .audio].contains(objectType) {
+                    let seconds = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000_000
+                    self.throughput.addSample(bytes: data.count, seconds: seconds)
+                }
             }
 
             // Fill content information using the (potentially rewritten) responseData size
@@ -228,13 +241,8 @@ private extension CMCDResourceLoader {
     }
 
     func rewriteURI(_ uri: String, baseURL: URL) -> String {
-        let resolved: URL
-        if let absolute = URL(string: uri), absolute.scheme != nil {
-            resolved = absolute
-        } else {
-            resolved = URL(string: uri, relativeTo: baseURL)?.absoluteURL ?? baseURL
-        }
-        return Self.rewrite(resolved).absoluteString
+        // Resolved as the segment index resolves it, so the request for it finds its entry.
+        Self.rewrite(CMCDSegmentIndex.resolve(uri, against: baseURL)).absoluteString
     }
 
     // MARK: - Content type

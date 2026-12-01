@@ -216,8 +216,8 @@ final class CMCDPlaybackObserverTests: XCTestCase {
     }
 
     func test_roundingAndBitrates() {
-        XCTAssertEqual(CMCDPlaybackObserver.roundedToHundred(21_349), 21_300)
-        XCTAssertEqual(CMCDPlaybackObserver.roundedToHundred(21_350), 21_400)
+        XCTAssertEqual(CMCDRounding.toNearestHundred(21_349), 21_300)
+        XCTAssertEqual(CMCDRounding.toNearestHundred(21_350), 21_400)
         XCTAssertEqual(CMCDPlaybackObserver.kbps(2_500_400), 2_500)
         XCTAssertNil(CMCDPlaybackObserver.kbps(-1))
         XCTAssertNil(CMCDPlaybackObserver.kbps(.nan))

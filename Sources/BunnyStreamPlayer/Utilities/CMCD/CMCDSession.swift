@@ -8,6 +8,12 @@ struct CMCDRequestData: Equatable {
     var bufferStarved: Bool
     /// `su`: the object is needed urgently (startup, seek or recovery from a stall).
     var startup: Bool
+    /// `br`: encoded bitrate of the object's variant, in kbps; `nil` when unknown.
+    var bitrateKbps: Int? = nil
+    /// `d`: duration of the object, in ms; `nil` when unknown.
+    var objectDurationMs: Int? = nil
+    /// `mtp`: throughput measured on earlier downloads, in kbps; `nil` before the first one.
+    var measuredThroughputKbps: Int? = nil
 }
 
 /// One CMCD playback session: a single `sid` shared by request mode and event mode for as long as

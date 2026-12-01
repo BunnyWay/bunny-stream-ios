@@ -255,10 +255,10 @@ private extension CMCDPlaybackObserver {
         if let player {
             let seconds = player.currentTime().seconds
             if seconds.isFinite { record.playheadMs = Int((seconds * 1000).rounded()) }
-            record.bufferLengthMs = Self.roundedToHundred(session.bufferLengthMs)
+            record.bufferLengthMs = CMCDRounding.toNearestHundred(session.bufferLengthMs)
             if let access = player.currentItem?.accessLog()?.events.last {
                 record.bitrateKbps = Self.kbps(access.indicatedBitrate)
-                record.measuredThroughputKbps = Self.kbps(access.observedBitrate).map(Self.roundedToHundred)
+                record.measuredThroughputKbps = Self.kbps(access.observedBitrate).map(CMCDRounding.toNearestHundred)
             }
         }
         if let bitrateKbps { record.bitrateKbps = bitrateKbps }
@@ -269,11 +269,6 @@ private extension CMCDPlaybackObserver {
 }
 
 extension CMCDPlaybackObserver {
-    /// CTA-5004 rounds `bl` to 100 ms and `mtp` to 100 kbps.
-    static func roundedToHundred(_ value: Int) -> Int {
-        (max(0, value) + 50) / 100 * 100
-    }
-
     /// Bits per second from an access log entry, as kbps; `nil` when the log has no value.
     static func kbps(_ bitsPerSecond: Double) -> Int? {
         guard bitsPerSecond.isFinite, bitsPerSecond > 0 else { return nil }

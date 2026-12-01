@@ -19,7 +19,7 @@ struct CMCDHeaderBuilder {
             "CMCD-Session": sessionPairs(session),
             "CMCD-Request": requestPairs(request),
             "CMCD-Status": statusPairs(request),
-            "CMCD-Object": objectPairs(objectType)
+            "CMCD-Object": objectPairs(objectType, request: request)
         ]
         // A header whose keys are all absent (e.g. CMCD-Status without `bs`) is not sent.
         return groups.compactMapValues { pairs in
@@ -46,7 +46,7 @@ struct CMCDHeaderBuilder {
         let pairs = sessionPairs(session)
             .merging(requestPairs(request)) { current, _ in current }
             .merging(statusPairs(request)) { current, _ in current }
-            .merging(objectPairs(objectType)) { current, _ in current }
+            .merging(objectPairs(objectType, request: request)) { current, _ in current }
         return CMCDEncoder.encode(pairs)
     }
 
@@ -59,16 +59,37 @@ struct CMCDHeaderBuilder {
         ]
     }
 
+    /// `bl` and `mtp` rounded as CTA-5004 requires (100 ms, 100 kbps); `mtp` once measured.
     private static func requestPairs(_ request: CMCDRequestData) -> [String: CMCDValue] {
-        ["bl": .integer(request.bufferLengthMs), "su": .boolean(request.startup)]
+        var pairs: [String: CMCDValue] = [
+            "bl": .integer(CMCDRounding.toNearestHundred(request.bufferLengthMs)),
+            "su": .boolean(request.startup)
+        ]
+        if let throughput = request.measuredThroughputKbps, throughput > 0 {
+            pairs["mtp"] = .integer(CMCDRounding.toNearestHundred(throughput))
+        }
+        return pairs
     }
 
     private static func statusPairs(_ request: CMCDRequestData) -> [String: CMCDValue] {
         ["bs": .boolean(request.bufferStarved)]
     }
 
-    private static func objectPairs(_ objectType: CMCDObjectType) -> [String: CMCDValue] {
-        ["ot": .token(objectType.rawValue)]
+    /// `ot`, plus what is known about the object itself, as the Android SDK sends it:
+    /// - `br` on media objects: video and init segments carry the video variant's bitrate, audio
+    ///   segments their own;
+    /// - `d` on audio and video segments only.
+    private static func objectPairs(_ objectType: CMCDObjectType, request: CMCDRequestData) -> [String: CMCDValue] {
+        var pairs: [String: CMCDValue] = ["ot": .token(objectType.rawValue)]
+        if [.video, .initSegment, .audio].contains(objectType),
+           let bitrate = request.bitrateKbps, bitrate > 0 {
+            pairs["br"] = .integer(bitrate)
+        }
+        if [.video, .audio].contains(objectType),
+           let duration = request.objectDurationMs, duration > 0 {
+            pairs["d"] = .integer(duration)
+        }
+        return pairs
     }
 
     /// Appends a percent-encoded `CMCD` query parameter to a URL, preserving any existing query.
@@ -95,5 +116,12 @@ struct CMCDHeaderBuilder {
             return url.lastPathComponent.lowercased().contains("init") ? .initSegment : .video
         default: return .other
         }
+    }
+}
+
+/// CTA-5004 rounding of CMCD figures: `bl` to the nearest 100 ms, `mtp` to the nearest 100 kbps.
+enum CMCDRounding {
+    static func toNearestHundred(_ value: Int) -> Int {
+        (max(0, value) + 50) / 100 * 100
     }
 }

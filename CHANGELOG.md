@@ -30,6 +30,14 @@ All notable changes to Bunny Stream iOS are documented in this file. The format 
 - `pullZoneId` on `BunnyLiveStreamPlayData` and `LiveStreamPlayData`: the library's pull zone, as
   the `/play` endpoints return it.
 
+### Changed
+
+- CMCD on live manifest and segment requests carries three new keys, as the Android SDK sends
+  them: `br`, the bitrate of the variant a video, init or audio segment belongs to, from its HLS
+  master playlist; `d`, the duration of an audio or video segment, from its media playlist; and
+  `mtp`, the throughput measured on the player's own segment downloads. `bl` and `mtp` are rounded
+  to 100 ms and 100 kbps, as CTA-5004 requires. VOD keeps its static `CMCD-Session` header.
+
 ### Fixed
 
 - Fix the playback speed menu ignoring the library's Player > Playback speed setting. It was
