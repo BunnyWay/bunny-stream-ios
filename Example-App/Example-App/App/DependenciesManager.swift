@@ -5,6 +5,7 @@
 //  Created by Egzon Arifi on 13/10/2023.
 //
 
+import CryptoKit
 import Foundation
 import SwiftUI
 import BunnyStreamUploader
@@ -18,6 +19,10 @@ class DependenciesManager: ObservableObject {
   @Published var accessKey: String
   
   @AppStorage("libraryId") var libraryId: Int = .zero
+
+  /// The library's token authentication key, for testing token-protected libraries. Empty means no token.
+  /// A demo convenience: a real app signs tokens on its server and never ships this key.
+  @AppStorage("tokenAuthenticationKey") var tokenAuthenticationKey = ""
 
   /// CMCD v2 event mode, for QA against a staging collector. Off by default, as in the SDK.
   @AppStorage("cmcdEventMode") var cmcdEventMode = false
@@ -50,6 +55,16 @@ class DependenciesManager: ObservableObject {
     CMCDConfiguration.eventBasicAuth = user.isEmpty ? nil : CMCDBasicAuth(user: user, password: cmcdCollectorPassword)
   }
   
+  /// Signs an embed token for a video or live stream, as Bunny's token authentication expects:
+  /// `SHA256_HEX(token_authentication_key + video_id + expiration)`. `nil` when no key is set.
+  func playbackToken(for videoId: String, validFor lifetime: TimeInterval = 3600) -> (token: String, expires: Int64)? {
+    let key = tokenAuthenticationKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty else { return nil }
+    let expires = Int64(Date().timeIntervalSince1970 + lifetime)
+    let digest = SHA256.hash(data: Data("\(key)\(videoId)\(expires)".utf8))
+    return (digest.map { String(format: "%02x", $0) }.joined(), expires)
+  }
+
   private func updateAccessKey() {
     self.accessKey = storedAccessKey ?? ""
     self.tusVideoUploader = TUSVideoUploader.make(accessKey: accessKey)

@@ -151,10 +151,13 @@ private extension LiveStreamListView {
         List {
             ForEach(viewModel.streams, id: \.id) { stream in
                 NavigationLink {
+                    let playbackToken = dependenciesManager.playbackToken(for: stream.id ?? "")
                     BunnyStreamLivePlayer(
                         accessKey: dependenciesManager.accessKey,
                         libraryId: dependenciesManager.libraryId,
-                        streamId: stream.id ?? ""
+                        streamId: stream.id ?? "",
+                        token: playbackToken?.token,
+                        expires: playbackToken?.expires
                     )
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)

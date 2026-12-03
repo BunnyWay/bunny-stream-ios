@@ -33,10 +33,13 @@ private extension LiveStreamDemoView {
 
     Group {
       if let activeStreamId {
+        let playbackToken = dependenciesManager.playbackToken(for: activeStreamId)
         BunnyStreamLivePlayer(
           accessKey: dependenciesManager.accessKey,
           libraryId: dependenciesManager.libraryId,
           streamId: activeStreamId,
+          token: playbackToken?.token,
+          expires: playbackToken?.expires,
           onStateChange: { playbackState = $0 },
           onPlaybackError: { error in
             // Transient failures are reported too; only a permanent one has stopped the player.
