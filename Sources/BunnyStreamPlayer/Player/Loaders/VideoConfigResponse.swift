@@ -16,6 +16,8 @@ struct VideoConfigResponse: Decodable {
   var captionsPath: String?
   var seekPath: String?
   var playbackSpeeds: String?
+  /// The library's pull zone; CMCD event-mode beacons carry it.
+  var pullZoneId: Int64?
 }
 
 extension VideoConfigResponse {

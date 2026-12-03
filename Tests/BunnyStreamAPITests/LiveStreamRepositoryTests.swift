@@ -179,6 +179,18 @@ final class LiveStreamRepositoryTests: XCTestCase {
     XCTAssertEqual(playData.playerKeyColor, "#ff0000")
   }
 
+  func testPlayDataReadsPullZoneId() async throws {
+    let (repository, _) = makeRepository(status: .ok, json: #"{ "pullZoneId": 4321 }"#)
+    let playData = try await repository.fetchPlayData(libraryId: 1, streamId: "g")
+    XCTAssertEqual(playData.pullZoneId, 4321)
+  }
+
+  func testPlayDataWithoutPullZoneId() async throws {
+    let (repository, _) = makeRepository(status: .ok, json: "{}")
+    let playData = try await repository.fetchPlayData(libraryId: 1, streamId: "g")
+    XCTAssertNil(playData.pullZoneId)
+  }
+
   func testThumbnailListMapping() async throws {
     let json = #"[{"url":"https://cdn.example.com/1.jpg","timestamp":"2026-07-01T08:20:00Z"}]"#
     let (repository, _) = makeRepository(status: .ok, json: json)

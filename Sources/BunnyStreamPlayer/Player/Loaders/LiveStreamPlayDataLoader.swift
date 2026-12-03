@@ -61,7 +61,8 @@ private extension LiveStreamPlayData {
       playbackURL: url,
       seekableWindow: seekableWindow,
       isLive: playData.liveStream?.status == .running,
-      customization: customization
+      customization: customization,
+      pullZoneId: playData.pullZoneId
     )
   }
 }

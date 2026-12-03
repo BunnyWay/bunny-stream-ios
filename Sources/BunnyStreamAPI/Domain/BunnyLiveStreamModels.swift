@@ -47,6 +47,8 @@ public struct BunnyLiveStreamPlayData: Equatable, Sendable {
   public let enableCompactControls: Bool
   /// The enabled player controls, already split from the comma-separated form.
   public let controls: [String]
+  /// The library's pull zone. CMCD event-mode beacons carry it; `nil` when the API leaves it out.
+  public let pullZoneId: Int64?
 
   public init(
     liveStream: BunnyLiveStream?,
@@ -62,7 +64,8 @@ public struct BunnyLiveStreamPlayData: Equatable, Sendable {
     uiLanguage: String? = nil,
     showHeatmap: Bool = false,
     enableCompactControls: Bool = false,
-    controls: [String] = []
+    controls: [String] = [],
+    pullZoneId: Int64? = nil
   ) {
     self.liveStream = liveStream
     self.libraryName = libraryName
@@ -78,6 +81,7 @@ public struct BunnyLiveStreamPlayData: Equatable, Sendable {
     self.showHeatmap = showHeatmap
     self.enableCompactControls = enableCompactControls
     self.controls = controls
+    self.pullZoneId = pullZoneId
   }
 
   init(from model: Components.Schemas.LiveStreamPlayDataModel) {
@@ -98,7 +102,8 @@ public struct BunnyLiveStreamPlayData: Equatable, Sendable {
       controls: (model.controls ?? "")
         .split(separator: ",")
         .map { $0.trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty }
+        .filter { !$0.isEmpty },
+      pullZoneId: model.pullZoneId
     )
   }
 }

@@ -14,6 +14,8 @@ struct Video {
   var seekPath: String?
   var playlistUrl: String?
   var playbackSpeeds: [PlaybackSpeed] = .playbackSpeeds
+  /// The library's pull zone, from `/play`; CMCD event-mode beacons carry it.
+  var pullZoneId: Int64? = nil
 }
 
 extension Video {
@@ -70,7 +72,8 @@ extension Video {
       resolutions: computedResolutions,
       seekPath: response.seekPath,
       playlistUrl: response.videoPlaylistUrl,
-      playbackSpeeds: .init(librarySetting: response.playbackSpeeds)
+      playbackSpeeds: .init(librarySetting: response.playbackSpeeds),
+      pullZoneId: response.pullZoneId
     )
   }
 

@@ -2118,6 +2118,11 @@ components:
           nullable: true
           oneOf:
             - $ref: '#/components/schemas/VideoModel'
+        pullZoneId:
+          type: integer
+          description: Id of the library's pull zone. Bunny's CMCD collector files event-mode beacons under it.
+          format: int64
+          nullable: true
         captionsPath:
           type: string
           description: The path where caption files are stored.
@@ -2779,6 +2784,11 @@ components:
         libraryName:
           type: string
           description: The name of the video library that contains the live stream.
+          nullable: true
+        pullZoneId:
+          type: integer
+          description: Id of the library's pull zone. Bunny's CMCD collector files event-mode beacons under it.
+          format: int64
           nullable: true
         videoPlaylistUrl:
           type: string

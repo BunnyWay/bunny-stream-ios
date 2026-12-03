@@ -46,10 +46,15 @@ struct ContentView: View {
   @State private var isShowingSheet = false
   @State private var tempAccessKey: String = ""
   @State private var libraryId: String = ""
+  @State private var tokenAuthenticationKey = ""
   @State private var isStreamingPresented: Bool = false
   @State private var isShowingVideoIdAlert = false
   @State private var videoId: String = ""
   @State private var showPublicVideoPlayer = false
+  @State private var cmcdEventMode = false
+  @State private var cmcdCollectorURL = ""
+  @State private var cmcdCollectorUser = ""
+  @State private var cmcdCollectorPassword = ""
   @AppStorage(broadcastQualityStorageKey) private var broadcastQualityRaw = BroadcastQualityOption.fullHd1080.rawValue
 
   private var broadcastQuality: BroadcastQualityOption {
@@ -136,6 +141,11 @@ struct ContentView: View {
     .onAppear {
       tempAccessKey = dependenciesManager.accessKey
       libraryId = String(dependenciesManager.libraryId)
+      tokenAuthenticationKey = dependenciesManager.tokenAuthenticationKey
+      cmcdEventMode = dependenciesManager.cmcdEventMode
+      cmcdCollectorURL = dependenciesManager.cmcdCollectorURL
+      cmcdCollectorUser = dependenciesManager.cmcdCollectorUser
+      cmcdCollectorPassword = dependenciesManager.cmcdCollectorPassword
     }
   }
 }
@@ -160,6 +170,32 @@ private extension ContentView {
               .disableAutocorrection(true)
             
           }
+          Section {
+            TextField("Token authentication key (optional)", text: $tokenAuthenticationKey)
+              .autocapitalization(.none)
+              .disableAutocorrection(true)
+          } header: {
+            Text("Token Authentication")
+          } footer: {
+            Text("Only for libraries with embed view token authentication enabled. The app signs a one-hour playback token for each video and live stream. A real app signs tokens on its server and never ships this key.")
+          }
+          Section {
+            Toggle("CMCD event mode", isOn: $cmcdEventMode)
+            if cmcdEventMode {
+              TextField("CMCD collector URL", text: $cmcdCollectorURL, prompt: Text("Default: player.mediadelivery.net/cmcd"))
+                .keyboardType(.URL)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+              TextField("Basic auth user", text: $cmcdCollectorUser)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+              SecureField("Basic auth password", text: $cmcdCollectorPassword)
+            }
+          } header: {
+            Text("CMCD")
+          } footer: {
+            Text("Sends CMCD v2 beacons (play states, heartbeats, errors) to the collector. Leave the URL empty for Bunny's production collector. Beacons are logged in Console.app under the CMCDBeacon category. Applies to players opened after saving.")
+          }
         }
         .formStyle(.grouped)
         .toolbar {
@@ -182,6 +218,12 @@ private extension ContentView {
   private func saveConfig() {
     dependenciesManager.storedAccessKey = tempAccessKey
     dependenciesManager.libraryId = Int(libraryId) ?? .zero
+    dependenciesManager.tokenAuthenticationKey = tokenAuthenticationKey
+    dependenciesManager.cmcdEventMode = cmcdEventMode
+    dependenciesManager.cmcdCollectorURL = cmcdCollectorURL
+    dependenciesManager.cmcdCollectorUser = cmcdCollectorUser
+    dependenciesManager.cmcdCollectorPassword = cmcdCollectorPassword
+    dependenciesManager.applyCMCDConfiguration()
     isShowingSheet = false
   }
 }

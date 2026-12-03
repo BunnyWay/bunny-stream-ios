@@ -153,6 +153,8 @@ public struct BunnyStreamPlayer: View {
     }
     .onDisappear {
       player?.pause()
+      // Leaving the player ends its CMCD event-mode reporting.
+      player?.stopCMCDEventReporting()
     }
   }
 
@@ -168,6 +170,7 @@ public struct BunnyStreamPlayer: View {
       
       VideoPlayerConfig(response: videoConfigResponse).map { self.videoConfig = $0 }
       let player = MediaPlayer.make(video: video, token: token, expires: expires, headers: headers)
+      self.player?.stopCMCDEventReporting()
       self.player = player
       controller?.attach(to: player)
       if autoPlay { player.play() }

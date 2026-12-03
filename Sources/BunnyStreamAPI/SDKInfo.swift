@@ -5,8 +5,8 @@ public enum SDKInfo {
     public static let version = "1.0.0"
     public static let userAgentHeaderField = "User-Agent"
 
-    /// `<platform UA> bunny-stream-ios/<version> (<device type>) [<integrator>/<version>]`,
-    /// e.g. `MyApp/42 CFNetwork/1568.100.1 Darwin/24.0.0 bunny-stream-ios/1.0.0 (mobile)`.
+    /// `<platform UA> bunny-stream-ios/<version> (<device type>; <OS> <OS version>; <device model>) [<integrator>/<version>]`,
+    /// e.g. `MyApp/42 CFNetwork/1568.100.1 Darwin/24.0.0 bunny-stream-ios/1.0.0 (mobile; iOS 18.1; iPhone15,2)`.
     public static var userAgent: String {
         state.userAgent
     }
@@ -15,8 +15,18 @@ public enum SDKInfo {
         state.configure(name: name, version: version)
     }
 
-    static func makeUserAgent(platformUserAgent: String?, deviceType: String, integrator: String?) -> String {
-        [platformUserAgent, "\(name)/\(version) (\(deviceType))", integrator]
+    static func makeUserAgent(
+        platformUserAgent: String?,
+        deviceType: String,
+        operatingSystem: String? = nil,
+        deviceModel: String? = nil,
+        integrator: String?
+    ) -> String {
+        let details = [deviceType, operatingSystem, deviceModel]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: "; ")
+        return [platformUserAgent, "\(name)/\(version) (\(details))", integrator]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -30,6 +40,8 @@ private final class UserAgentState: @unchecked Sendable {
     private var integrator: String?
     private let platformUserAgent = PlatformInfo.defaultUserAgent
     private let deviceType = PlatformInfo.deviceType
+    private let operatingSystem = PlatformInfo.operatingSystem
+    private let deviceModel = PlatformInfo.deviceModel
 
     var userAgent: String {
         lock.lock()
@@ -37,6 +49,8 @@ private final class UserAgentState: @unchecked Sendable {
         return SDKInfo.makeUserAgent(
             platformUserAgent: platformUserAgent,
             deviceType: deviceType,
+            operatingSystem: operatingSystem,
+            deviceModel: deviceModel,
             integrator: integrator
         )
     }
@@ -93,6 +107,48 @@ enum PlatformInfo {
         }
         return deviceType(forModel: hardwareModel)
         #endif
+    }
+
+    /// OS name and version, e.g. `iOS 18.1`. Read from `ProcessInfo` so it works off the main thread.
+    static var operatingSystem: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let versionString = version.patchVersion > 0
+            ? "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+            : "\(version.majorVersion).\(version.minorVersion)"
+        return "\(operatingSystemName) \(versionString)"
+    }
+
+    private static var operatingSystemName: String {
+        #if os(tvOS)
+        return "tvOS"
+        #elseif os(visionOS)
+        return "visionOS"
+        #elseif os(macOS) || targetEnvironment(macCatalyst)
+        return "macOS"
+        #else
+        return ProcessInfo.processInfo.isiOSAppOnMac ? "macOS" : "iOS"
+        #endif
+    }
+
+    /// Hardware model identifier, e.g. `iPhone15,2`, `iPad14,5` or `Mac14,2`; `nil` if unavailable.
+    static var deviceModel: String? {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        return macModel
+        #else
+        if ProcessInfo.processInfo.isiOSAppOnMac { return macModel }
+        let model = hardwareModel
+        return model.isEmpty ? nil : model
+        #endif
+    }
+
+    /// `uname` reports only the architecture on a Mac, so read the model from sysctl.
+    private static var macModel: String? {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &buffer, &size, nil, 0) == 0 else { return nil }
+        let model = String(cString: buffer)
+        return model.isEmpty ? nil : model
     }
 
     static func deviceType(forModel model: String) -> String {

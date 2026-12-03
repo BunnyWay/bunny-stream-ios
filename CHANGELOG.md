@@ -9,6 +9,35 @@ All notable changes to Bunny Stream iOS are documented in this file. The format 
 
 ## [Unreleased]
 
+### Added
+
+- CMCD v2 event mode: with `CMCDConfiguration.isEventModeEnabled = true` the players send Common
+  Media Client Data beacons to Bunny's collector:
+  - play state changes (`ps`), debounced by 500 ms;
+  - a heartbeat every 30 s (`t`), also while paused;
+  - bitrate changes (`bc`);
+  - fatal errors (`e`), with the error code (`ec`) and the HTTP status of a failed request (`rc`);
+  - while a live stream has not started yet (countdown, trailer, offline), a `waiting` event
+    every 30 s.
+
+  A playback's beacons and its media requests share one session id. A live stream keeps one
+  session from waiting through playback and the recording, including rebuilt players. Beacons are
+  batched, retried when they fail, capped at 500 queued records and flushed when the app goes to
+  the background. They carry the library's pull zone and library id. Off by default;
+  `CMCDConfiguration.eventEndpoint` and `eventBasicAuth` point it at another collector, such as a
+  staging one. Every record is logged under the `CMCDBeacon` category in Console.app. The
+  behaviour matches the Android SDK.
+- `pullZoneId` on `BunnyLiveStreamPlayData` and `LiveStreamPlayData`: the library's pull zone, as
+  the `/play` endpoints return it.
+
+### Changed
+
+- CMCD on live manifest and segment requests carries three new keys, as the Android SDK sends
+  them: `br`, the bitrate of the variant a video, init or audio segment belongs to, from its HLS
+  master playlist; `d`, the duration of an audio or video segment, from its media playlist; and
+  `mtp`, the throughput measured on the player's own segment downloads. `bl` and `mtp` are rounded
+  to 100 ms and 100 kbps, as CTA-5004 requires. VOD keeps its static `CMCD-Session` header.
+
 ### Fixed
 
 - Fix the playback speed menu ignoring the library's Player > Playback speed setting. It was
@@ -26,6 +55,17 @@ All notable changes to Bunny Stream iOS are documented in this file. The format 
 - Fix the package not resolving when pinned to an exact version: TUSKit, Kingfisher and
   SwiftSubtitles were branch dependencies, which SwiftPM rejects under a version pin. They now use
   version ranges (`from: "3.4.3"`, `from: "8.2.0"` and `from: "1.8.2"`).
+- Fix live CMCD values that Bunny's CDN analytics reads from the `CMCD` query parameter:
+  - CMCD on media requests is now CMCD v1, which is what Bunny's CDN reads: the `v=2` key is
+    gone. CMCD v2 is reserved for event mode.
+  - Live streams with a DVR window sent `st=e`, which the CDN rejects. They now send `st=l`.
+  - `su` was set only until the first segment arrived. It now marks requests made before playback
+    starts and while playback waits for data after a seek or a stall.
+  - `bs` was sent on every request, manifests included, whenever AVPlayer's buffer was empty, so
+    the initial load also counted as a stall. It is now sent once, on the first video segment
+    requested after a stall that happens once playback has started.
+- The User-Agent now names the OS version and device model, e.g.
+  `bunny-stream-ios/1.0.0 (mobile; iOS 18.1; iPhone15,2)`.
 
 ## [1.0.0] - Unreleased
 
