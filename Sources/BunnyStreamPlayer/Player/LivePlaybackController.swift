@@ -53,7 +53,9 @@ final class LivePlaybackController: ObservableObject {
 
     /// The library's pull zone from the last `/play`, for CMCD event-mode beacons.
     private var pullZoneId: Int64?
-    private var isFetchingPullZoneId = false
+    /// Set once the waiting screen has asked `/play` for the pull zone, so a failed or empty answer
+    /// is not retried on every 5 s poll. Cleared on ``stop()``.
+    private var hasRequestedPullZoneId = false
 
     /// CMCD `ce` "waiting" records while the stream has not started (offline, countdown, trailer).
     private lazy var cmcdWaiting = CMCDWaitingReporter { [weak self] record, _ in
@@ -120,6 +122,7 @@ final class LivePlaybackController: ObservableObject {
         lifecycleObservers.forEach(NotificationCenter.default.removeObserver)
         lifecycleObservers = []
         state = .loading
+        hasRequestedPullZoneId = false
         cmcdSession = CMCDSession(contentId: streamId, streamType: .live)
     }
 }
@@ -234,14 +237,14 @@ private extension LivePlaybackController {
     }
 
     /// `/play` is otherwise loaded only once the stream plays, but waiting beacons need the pull
-    /// zone too. Best effort: without it the collector still gets the library.
+    /// zone too. Best effort, one attempt per viewing: without it the collector still gets the
+    /// library, and the player's own `/play` fills it in once the stream starts.
     func fetchPullZoneIdIfNeeded() {
-        guard pullZoneId == nil, !isFetchingPullZoneId else { return }
-        isFetchingPullZoneId = true
+        guard pullZoneId == nil, !hasRequestedPullZoneId else { return }
+        hasRequestedPullZoneId = true
         Task { [weak self] in
             guard let self else { return }
             let playData = try? await playDataLoader.load(libraryId: libraryId, streamId: streamId, token: token, expires: expires)
-            isFetchingPullZoneId = false
             if pullZoneId == nil { pullZoneId = playData?.pullZoneId }
         }
     }

@@ -63,9 +63,18 @@ final class CMCDRequestModeTests: XCTestCase {
         XCTAssertFalse(session.flags(for: .manifest, phase: .buffering).bufferStarved)
         XCTAssertFalse(session.flags(for: .initSegment, phase: .buffering).bufferStarved)
         XCTAssertTrue(session.flags(for: .video, phase: .buffering).bufferStarved)
-        // Still buffering: the next segment reports the same stall again.
-        XCTAssertTrue(session.flags(for: .video, phase: .buffering).bufferStarved)
+        // Still buffering: the same stall, already reported.
+        XCTAssertFalse(session.flags(for: .video, phase: .buffering).bufferStarved)
         XCTAssertFalse(session.flags(for: .video, phase: .playing).bufferStarved)
+    }
+
+    func test_bufferStarved_setAgainForNextStall() {
+        let session = makeSession()
+        _ = session.flags(for: .video, phase: .playing)
+        XCTAssertTrue(session.flags(for: .video, phase: .buffering).bufferStarved)
+        _ = session.flags(for: .video, phase: .playing)
+
+        XCTAssertTrue(session.flags(for: .video, phase: .buffering).bufferStarved)
     }
 
     func test_bufferStarved_latchedUntilVideoSegmentAfterRecovery() {

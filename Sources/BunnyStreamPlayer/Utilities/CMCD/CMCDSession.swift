@@ -45,6 +45,8 @@ final class CMCDSession {
     private var _streamType: StreamType
     private var hasStartedPlayback = false
     private var stallPending = false
+    /// Whether the previous request saw the player buffering, so one stall is reported only once.
+    private var wasBuffering = false
     private var _nextSequenceNumber = 1
     private var _reportedState: CMCDPlayerState?
     private weak var _player: AVPlayer?
@@ -79,6 +81,7 @@ final class CMCDSession {
             _streamType = streamType
             hasStartedPlayback = false
             stallPending = false
+            wasBuffering = false
         }
     }
 
@@ -112,12 +115,16 @@ final class CMCDSession {
     /// Updates the stall state for a request and returns its `bs` / `su` flags.
     ///
     /// - `su` is set until playback first starts, and again while playback waits for data.
-    /// - `bs` is set on the first video segment requested after a stall. A stall is waiting for
-    ///   data after playback has started, so the initial load does not count.
+    /// - `bs` is set on the first video segment requested after a stall, once per stall however
+    ///   many segments the stall spans. A stall is waiting for data after playback has started, so
+    ///   the initial load does not count.
     func flags(for objectType: CMCDObjectType, phase: PlaybackPhase) -> (bufferStarved: Bool, startup: Bool) {
         lock.withLock {
             if phase == .playing { hasStartedPlayback = true }
-            if hasStartedPlayback, phase == .buffering { stallPending = true }
+            let isBuffering = phase == .buffering
+            // Only the move into buffering starts a stall; staying in it is the same stall.
+            if hasStartedPlayback, isBuffering, !wasBuffering { stallPending = true }
+            wasBuffering = isBuffering
 
             let startup = !hasStartedPlayback || phase == .buffering
             var bufferStarved = false
