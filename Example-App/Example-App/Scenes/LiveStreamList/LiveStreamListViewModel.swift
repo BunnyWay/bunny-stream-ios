@@ -41,63 +41,42 @@ class LiveStreamListViewModel: ObservableObject {
         name: String,
         description: String? = nil,
         scheduledStartTime: Date? = nil,
+        scheduledEndTime: Date? = nil,
         enableCountdown: Bool = false,
         dvrEnabled: Bool = false,
         dvrWindowSeconds: Int? = nil,
         recordVod: Bool = false,
         trailerVideoId: String? = nil,
-        rtmpOutputs: [BunnyRtmpOutput] = []
+        rtmpOutputs: [BunnyRtmpOutput] = [],
+        streamType: BunnyLiveStreamType = .event,
+        autoStartOnIngestDetected: Bool = false
     ) async throws -> BunnyLiveStream {
         let request = BunnyLiveStreamCreateRequest(
             title: name,
             description: description?.isEmpty == false ? description : nil,
             scheduledStartTime: scheduledStartTime,
+            scheduledEndTime: scheduledEndTime,
             dvrEnabled: dvrEnabled ? true : nil,
             dvrWindowSeconds: dvrEnabled ? dvrWindowSeconds : nil,
             recordVod: recordVod ? true : nil,
             enableCountdown: enableCountdown ? true : nil,
             preStreamTrailerVideoId: trailerVideoId?.isEmpty == false ? trailerVideoId : nil,
-            rtmpOutputs: rtmpOutputs.isEmpty ? nil : rtmpOutputs
+            rtmpOutputs: rtmpOutputs.isEmpty ? nil : rtmpOutputs,
+            // A 24/7 channel can't record a VOD; the form turns recording off when it's chosen.
+            streamType: streamType == .channel ? .channel : nil,
+            autoStartOnIngestDetected: autoStartOnIngestDetected ? true : nil
         )
         return try await liveStreams.createLiveStream(libraryId: libraryId, request: request)
     }
 
-    func update(
-        stream: BunnyLiveStream,
-        name: String,
-        description: String? = nil,
-        scheduledStartTime: Date? = nil,
-        enableCountdown: Bool = false,
-        dvrEnabled: Bool = false,
-        dvrWindowSeconds: Int? = nil,
-        recordVod: Bool = false,
-        trailerVideoId: String? = nil,
-        isPublic: Bool? = nil,
-        rtmpOutputs: [BunnyRtmpOutput] = []
-    ) async throws -> BunnyLiveStream {
+    /// Sends only what the form changed (see `LiveStreamEditForm`), so editing a running stream
+    /// doesn't resend fields the server locks while it runs, and a cleared value is removed.
+    func update(stream: BunnyLiveStream, patch: BunnyLiveStreamPatch) async throws -> BunnyLiveStream {
         guard let guid = stream.id, !guid.isEmpty else {
             throw BunnyLiveStreamError(kind: .invalidRequest)
         }
-        let request = BunnyLiveStreamUpdateRequest(
-            title: name,
-            description: description ?? "",
-            scheduledStartTime: scheduledStartTime,
-            isPublic: isPublic,
-            dvrEnabled: dvrEnabled,
-            dvrWindowSeconds: dvrEnabled ? dvrWindowSeconds : nil,
-            recordVod: recordVod,
-            enableCountdown: enableCountdown,
-            preStreamTrailerVideoId: trailerVideoId?.isEmpty == false ? trailerVideoId : nil,
-            // Only send rtmpOutputs when set — the API rejects an empty array (400). A populated
-            // array matches the documented schema but currently returns 500 (Bunny preview feature
-            // not yet enabled server-side), so the create/edit UI surfaces that as a clear error.
-            rtmpOutputs: rtmpOutputs.isEmpty ? nil : rtmpOutputs
-        )
-        return try await liveStreams.updateLiveStream(
-            libraryId: libraryId,
-            streamId: guid,
-            request: request
-        )
+        guard !patch.isEmpty else { return stream }
+        return try await liveStreams.updateLiveStream(libraryId: libraryId, streamId: guid, patch: patch)
     }
 
     // MARK: - Thumbnails
