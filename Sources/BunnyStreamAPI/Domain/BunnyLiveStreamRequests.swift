@@ -19,8 +19,14 @@ public struct BunnyLiveStreamCreateRequest: Equatable, Sendable {
   public var enableCountdown: Bool?
   /// GUID of a VOD video to loop as a trailer before the stream starts.
   public var preStreamTrailerVideoId: String?
-  /// Up to 4 RTMP endpoints the incoming stream is forwarded to.
+  /// Up to 4 RTMP endpoints the incoming stream is forwarded to. Sent as the API's `outputs`,
+  /// which replaced the deprecated `rtmpOutputs`.
   public var rtmpOutputs: [BunnyRtmpOutput]?
+  /// Event or 24/7 channel. `nil` uses the library's default. A
+  /// ``BunnyLiveStreamType/channel`` can't record a VOD, so leave ``recordVod`` unset or `false`.
+  public var streamType: BunnyLiveStreamType?
+  /// Start the stream as soon as the encoder sends media. `nil` uses the library's default.
+  public var autoStartOnIngestDetected: Bool?
 
   public init(
     title: String,
@@ -34,7 +40,9 @@ public struct BunnyLiveStreamCreateRequest: Equatable, Sendable {
     recordVod: Bool? = nil,
     enableCountdown: Bool? = nil,
     preStreamTrailerVideoId: String? = nil,
-    rtmpOutputs: [BunnyRtmpOutput]? = nil
+    rtmpOutputs: [BunnyRtmpOutput]? = nil,
+    streamType: BunnyLiveStreamType? = nil,
+    autoStartOnIngestDetected: Bool? = nil
   ) {
     self.title = title
     self.description = description
@@ -48,6 +56,8 @@ public struct BunnyLiveStreamCreateRequest: Equatable, Sendable {
     self.enableCountdown = enableCountdown
     self.preStreamTrailerVideoId = preStreamTrailerVideoId
     self.rtmpOutputs = rtmpOutputs
+    self.streamType = streamType
+    self.autoStartOnIngestDetected = autoStartOnIngestDetected
   }
 
   var apiModel: Components.Schemas.CreateLiveStreamModel {
@@ -63,9 +73,11 @@ public struct BunnyLiveStreamCreateRequest: Equatable, Sendable {
       recordVod: recordVod,
       enableCountdown: enableCountdown,
       preStreamTrailerVideoId: preStreamTrailerVideoId,
-      rtmpOutputs: rtmpOutputs?.map {
+      outputs: rtmpOutputs?.map {
         Components.Schemas.RtmpOutput(endpoint: $0.endpoint, streamKey: $0.streamKey)
-      }
+      },
+      streamType: streamType.map { Int32($0.rawValue) },
+      autoStartOnIngestDetected: autoStartOnIngestDetected
     )
   }
 }

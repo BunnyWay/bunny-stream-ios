@@ -30,6 +30,22 @@ public enum BunnyLiveStreamStatus: Int, Equatable, Sendable, CaseIterable {
   }
 }
 
+/// What kind of live stream it is: a one-off ``event`` or a 24/7 ``channel``.
+/// The type is set on create and can be changed only before the stream has ever started and
+/// while no encoder is connected.
+public enum BunnyLiveStreamType: Int, Equatable, Sendable, CaseIterable {
+  /// A one-off broadcast. The default.
+  case event = 0
+  /// A 24/7 broadcast with no duration limit and no VOD recording.
+  case channel = 1
+
+  /// The type for an API value. `nil` and values this SDK version doesn't know read as
+  /// ``event``, so a type added on the server later can't break an existing app.
+  public init(apiValue: Int?) {
+    self = apiValue.flatMap(Self.init(rawValue:)) ?? .event
+  }
+}
+
 /// Readable names for the generated integer enum, whose cases are `_0`…`_7`.
 ///
 /// - Note: Transitional. Code holding a generated response can read its status without
@@ -103,7 +119,17 @@ public struct BunnyLiveStream: Equatable, Sendable {
   /// Whether the backup ingest is currently receiving data.
   public let backupLive: Bool?
   public let ingestRegion: String?
+  /// The outputs the incoming stream is forwarded to (up to 4). Read from the API's `outputs`,
+  /// which replaced the deprecated `rtmpOutputs`; the property keeps its name.
   public let rtmpOutputs: [BunnyRtmpOutput]
+  /// Whether this is a one-off ``BunnyLiveStreamType/event`` or a 24/7
+  /// ``BunnyLiveStreamType/channel``.
+  public let streamType: BunnyLiveStreamType
+  /// Whether the stream goes ``BunnyLiveStreamStatus/running`` as soon as the encoder sends
+  /// media (unless a scheduled start is still ahead), without a
+  /// ``LiveStreamRepository/startLiveStream(libraryId:streamId:)`` call. `nil` when the response
+  /// didn't carry it.
+  public let autoStartOnIngestDetected: Bool?
 
   public init(
     id: String?,
@@ -130,7 +156,9 @@ public struct BunnyLiveStream: Equatable, Sendable {
     primaryLive: Bool? = nil,
     backupLive: Bool? = nil,
     ingestRegion: String? = nil,
-    rtmpOutputs: [BunnyRtmpOutput] = []
+    rtmpOutputs: [BunnyRtmpOutput] = [],
+    streamType: BunnyLiveStreamType = .event,
+    autoStartOnIngestDetected: Bool? = nil
   ) {
     self.id = id
     self.libraryId = libraryId
@@ -157,6 +185,8 @@ public struct BunnyLiveStream: Equatable, Sendable {
     self.backupLive = backupLive
     self.ingestRegion = ingestRegion
     self.rtmpOutputs = rtmpOutputs
+    self.streamType = streamType
+    self.autoStartOnIngestDetected = autoStartOnIngestDetected
   }
 
   /// The full URL of the offline thumbnail, or `nil` when the stream has none.
@@ -206,9 +236,12 @@ public struct BunnyLiveStream: Equatable, Sendable {
       primaryLive: model.primaryLive,
       backupLive: model.backupLive,
       ingestRegion: model.ingestRegion,
-      rtmpOutputs: (model.rtmpOutputs ?? []).map {
+      // `outputs` replaced the deprecated `rtmpOutputs`; older responses only carry the latter.
+      rtmpOutputs: (model.outputs ?? model.rtmpOutputs ?? []).map {
         BunnyRtmpOutput(endpoint: $0.endpoint, streamKey: $0.streamKey)
-      }
+      },
+      streamType: BunnyLiveStreamType(apiValue: model.streamType.map(Int.init)),
+      autoStartOnIngestDetected: model.autoStartOnIngestDetected
     )
   }
 }

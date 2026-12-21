@@ -13,6 +13,14 @@ private struct StubTransport: ClientTransport {
 
   final class URLBox: @unchecked Sendable {
     var value: URL?
+    var method: HTTPRequest.Method?
+    var contentType: String?
+    var body: Data?
+
+    /// The request body parsed as a JSON object.
+    var jsonBody: [String: Any]? {
+      body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
   }
 
   init(status: HTTPResponse.Status, json: String? = nil) {
@@ -27,6 +35,11 @@ private struct StubTransport: ClientTransport {
     operationID: String
   ) async throws -> (HTTPResponse, HTTPBody?) {
     recordedPath.value = URL(string: request.path ?? "", relativeTo: baseURL)
+    recordedPath.method = request.method
+    recordedPath.contentType = request.headerFields[.contentType]
+    if let body {
+      recordedPath.body = try await Data(collecting: body, upTo: 1_000_000)
+    }
     guard let json else {
       return (HTTPResponse(status: status), nil)
     }
@@ -305,5 +318,76 @@ final class LiveStreamRepositoryTests: XCTestCase {
     let (repository, _) = makeRepository(status: .noContent)
 
     try await repository.deleteThumbnail(libraryId: 1, streamId: "g")
+  }
+
+  // MARK: - Stream type, auto-start and outputs
+
+  func testStreamTypeAutoStartAndOutputsDecode() async throws {
+    let json = """
+    {
+      "guid": "g",
+      "streamType": 1,
+      "autoStartOnIngestDetected": true,
+      "outputs": [{ "endpoint": "rtmp://new.example.com/app", "streamKey": "new-key" }],
+      "rtmpOutputs": [{ "endpoint": "rtmp://old.example.com/app", "streamKey": "old-key" }]
+    }
+    """
+    let (repository, _) = makeRepository(status: .ok, json: json)
+
+    let stream = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+
+    XCTAssertEqual(stream.streamType, .channel)
+    XCTAssertEqual(stream.autoStartOnIngestDetected, true)
+    XCTAssertEqual(stream.rtmpOutputs, [BunnyRtmpOutput(endpoint: "rtmp://new.example.com/app", streamKey: "new-key")])
+  }
+
+  func testOlderResponseFallsBackToRtmpOutputsAndEvent() async throws {
+    let json = """
+    { "guid": "g", "rtmpOutputs": [{ "endpoint": "rtmp://old.example.com/app", "streamKey": "old-key" }] }
+    """
+    let (repository, _) = makeRepository(status: .ok, json: json)
+
+    let stream = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+
+    XCTAssertEqual(stream.streamType, .event)
+    XCTAssertNil(stream.autoStartOnIngestDetected)
+    XCTAssertEqual(stream.rtmpOutputs, [BunnyRtmpOutput(endpoint: "rtmp://old.example.com/app", streamKey: "old-key")])
+  }
+
+  func testUnknownStreamTypeReadsAsEvent() {
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: 7), .event)
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: nil), .event)
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: 0), .event)
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: 1), .channel)
+  }
+
+  func testCreateSendsStreamTypeAutoStartAndOutputs() async throws {
+    let (repository, transport) = makeRepository(status: .created, json: #"{"guid":"g","streamType":1}"#)
+    let request = BunnyLiveStreamCreateRequest(
+      title: "24/7",
+      rtmpOutputs: [BunnyRtmpOutput(endpoint: "rtmp://out.example.com/app", streamKey: "k")],
+      streamType: .channel,
+      autoStartOnIngestDetected: true
+    )
+
+    _ = try await repository.createLiveStream(libraryId: 1, request: request)
+
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertEqual(body["streamType"] as? Int, 1)
+    XCTAssertEqual(body["autoStartOnIngestDetected"] as? Bool, true)
+    XCTAssertNil(body["rtmpOutputs"])
+    let outputs = try XCTUnwrap(body["outputs"] as? [[String: Any]])
+    XCTAssertEqual(outputs.first?["endpoint"] as? String, "rtmp://out.example.com/app")
+  }
+
+  func testCreateLeavesUnsetTypeAndAutoStartOut() async throws {
+    let (repository, transport) = makeRepository(status: .created, json: #"{"guid":"g"}"#)
+
+    _ = try await repository.createLiveStream(libraryId: 1, request: BunnyLiveStreamCreateRequest(title: "Show"))
+
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertNil(body["streamType"])
+    XCTAssertNil(body["autoStartOnIngestDetected"])
+    XCTAssertNil(body["outputs"])
   }
 }
