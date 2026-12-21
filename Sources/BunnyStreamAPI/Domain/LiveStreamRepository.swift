@@ -27,7 +27,25 @@ public protocol LiveStreamRepository: Sendable {
     request: BunnyLiveStreamCreateRequest
   ) async throws -> BunnyLiveStream
 
+  /// Changes only the fields set in `patch` and returns the updated stream.
+  ///
+  /// Unlike ``updateLiveStream(libraryId:streamId:request:)`` it can also remove a value, such as
+  /// a scheduled start or end time (the end also while the stream is running), a description, a
+  /// trailer or the outputs. See ``BunnyLiveStreamPatch`` for the rules the server applies. A
+  /// refused patch throws ``BunnyLiveStreamError`` with
+  /// ``BunnyLiveStreamError/Kind/invalidRequest`` and changes nothing.
+  func updateLiveStream(
+    libraryId: Int,
+    streamId: String,
+    patch: BunnyLiveStreamPatch
+  ) async throws -> BunnyLiveStream
+
   /// Updates a live stream and returns the updated version.
+  ///
+  /// Sends the request's non-nil fields as a ``BunnyLiveStreamPatch``, since the API's `PUT` is
+  /// deprecated. It can't remove a value: use
+  /// ``updateLiveStream(libraryId:streamId:patch:)`` for that.
+  @available(*, deprecated, message: "Use updateLiveStream(libraryId:streamId:patch:), which can also remove values.")
   func updateLiveStream(
     libraryId: Int,
     streamId: String,
@@ -189,12 +207,12 @@ public struct DefaultLiveStreamRepository: LiveStreamRepository {
   public func updateLiveStream(
     libraryId: Int,
     streamId: String,
-    request: BunnyLiveStreamUpdateRequest
+    patch: BunnyLiveStreamPatch
   ) async throws -> BunnyLiveStream {
     try await perform {
-      let output = try await client.liveStreamUpdate(
+      let output = try await client.liveStreamPatch(
         path: .init(libraryId: Int64(libraryId), streamId: streamId),
-        body: .json(request.apiModel)
+        body: .applicationMergePatchJson(patch.apiModel)
       )
       switch output {
       case .ok(let response):
@@ -212,6 +230,17 @@ public struct DefaultLiveStreamRepository: LiveStreamRepository {
         throw await undocumented(statusCode, payload)
       }
     }
+  }
+
+  @available(*, deprecated, message: "Use updateLiveStream(libraryId:streamId:patch:), which can also remove values.")
+  public func updateLiveStream(
+    libraryId: Int,
+    streamId: String,
+    request: BunnyLiveStreamUpdateRequest
+  ) async throws -> BunnyLiveStream {
+    // The API's PUT is deprecated. The same non-nil fields sent as a merge patch change exactly
+    // what the PUT did.
+    try await updateLiveStream(libraryId: libraryId, streamId: streamId, patch: BunnyLiveStreamPatch(request))
   }
 
   public func deleteLiveStream(libraryId: Int, streamId: String) async throws {

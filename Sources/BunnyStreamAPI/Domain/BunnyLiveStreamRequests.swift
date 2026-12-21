@@ -82,10 +82,12 @@ public struct BunnyLiveStreamCreateRequest: Equatable, Sendable {
   }
 }
 
-/// The fields to change on an existing live stream.
+/// The fields to change on an existing live stream, for the deprecated
+/// ``LiveStreamRepository/updateLiveStream(libraryId:streamId:request:)``.
 ///
 /// Every field is optional and only the ones you set are sent — the API leaves the rest
-/// untouched. Note that this means you can't clear a value by assigning `nil`.
+/// untouched. Note that this means you can't clear a value by assigning `nil`: use
+/// ``BunnyLiveStreamPatch`` for that.
 public struct BunnyLiveStreamUpdateRequest: Equatable, Sendable {
   public var title: String?
   public var description: String?
@@ -126,24 +128,5 @@ public struct BunnyLiveStreamUpdateRequest: Equatable, Sendable {
     self.enableCountdown = enableCountdown
     self.preStreamTrailerVideoId = preStreamTrailerVideoId
     self.rtmpOutputs = rtmpOutputs
-  }
-
-  var apiModel: Components.Schemas.UpdateLiveStreamModel {
-    Components.Schemas.UpdateLiveStreamModel(
-      title: title,
-      description: description,
-      collectionId: collectionId,
-      dvrEnabled: dvrEnabled,
-      dvrWindowSeconds: dvrWindowSeconds.map(Int32.init),
-      recordVod: recordVod,
-      scheduledStartTime: scheduledStartTime,
-      scheduledEndTime: scheduledEndTime,
-      _public: isPublic,
-      enableCountdown: enableCountdown,
-      preStreamTrailerVideoId: preStreamTrailerVideoId,
-      rtmpOutputs: rtmpOutputs?.map {
-        Components.Schemas.RtmpOutput(endpoint: $0.endpoint, streamKey: $0.streamKey)
-      }
-    )
   }
 }

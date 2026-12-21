@@ -390,4 +390,90 @@ final class LiveStreamRepositoryTests: XCTestCase {
     XCTAssertNil(body["autoStartOnIngestDetected"])
     XCTAssertNil(body["outputs"])
   }
+
+  // MARK: - Patch
+
+  func testPatchSendsMergePatchWithValuesAndNulls() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g","title":"New"}"#)
+    var patch = BunnyLiveStreamPatch(title: "New")
+    patch.description = .removed
+    patch.scheduledStartTime = .removed
+    patch.scheduledEndTime = .set(referenceDate)
+    patch.streamType = .channel
+    patch.recordVod = false
+
+    let stream = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: patch)
+
+    XCTAssertEqual(stream.title, "New")
+    XCTAssertEqual(transport.recordedPath.method, .patch)
+    XCTAssertEqual(transport.recordedPath.value?.path, "/library/1/live/g")
+    XCTAssertEqual(transport.recordedPath.contentType, "application/merge-patch+json; charset=utf-8")
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertEqual(Set(body.keys), ["title", "description", "scheduledStartTime", "scheduledEndTime", "streamType", "recordVod"])
+    XCTAssertEqual(body["title"] as? String, "New")
+    XCTAssertTrue(body["description"] is NSNull)
+    XCTAssertTrue(body["scheduledStartTime"] is NSNull)
+    XCTAssertEqual(body["scheduledEndTime"] as? String, "2026-07-01T08:20:00.000Z")
+    XCTAssertEqual(body["streamType"] as? Int, 1)
+    XCTAssertEqual(body["recordVod"] as? Bool, false)
+  }
+
+  func testPatchSendsOutputsAndRemovesThem() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g"}"#)
+    let outputs = [BunnyRtmpOutput(endpoint: "rtmp://out.example.com/app", streamKey: nil)]
+
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(rtmpOutputs: .set(outputs)))
+    let sent = try XCTUnwrap(transport.recordedPath.jsonBody?["outputs"] as? [[String: Any]])
+    XCTAssertEqual(sent.count, 1)
+    XCTAssertEqual(sent.first?["endpoint"] as? String, "rtmp://out.example.com/app")
+    XCTAssertNil(sent.first?["streamKey"])
+    XCTAssertNil(transport.recordedPath.jsonBody?["rtmpOutputs"])
+
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(rtmpOutputs: .removed))
+    XCTAssertTrue(transport.recordedPath.jsonBody?["outputs"] is NSNull)
+  }
+
+  func testEmptyPatchSendsEmptyObject() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g"}"#)
+    let patch = BunnyLiveStreamPatch()
+
+    XCTAssertTrue(patch.isEmpty)
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: patch)
+    XCTAssertEqual(transport.recordedPath.jsonBody?.isEmpty, true)
+  }
+
+  func testPatchIsNotEmptyWhenOnlyARemovalIsSet() {
+    XCTAssertFalse(BunnyLiveStreamPatch(scheduledEndTime: .removed).isEmpty)
+  }
+
+  @available(*, deprecated)
+  func testDeprecatedUpdateSendsNonNilFieldsThroughPatch() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g"}"#)
+    let request = BunnyLiveStreamUpdateRequest(
+      title: "Show",
+      scheduledEndTime: referenceDate,
+      dvrEnabled: true,
+      rtmpOutputs: [BunnyRtmpOutput(endpoint: "rtmp://out.example.com/app", streamKey: "k")]
+    )
+
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", request: request)
+
+    XCTAssertEqual(transport.recordedPath.method, .patch)
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertEqual(Set(body.keys), ["title", "scheduledEndTime", "dvrEnabled", "outputs"])
+    XCTAssertFalse(body.values.contains { $0 is NSNull })
+  }
+
+  func testRefusedPatchIsInvalidRequest() async throws {
+    let (repository, _) = makeRepository(status: .badRequest)
+
+    do {
+      _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(title: "x"))
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .invalidRequest)
+      XCTAssertEqual(error.statusCode, 400)
+      XCTAssertTrue(error.isPermanent)
+    }
+  }
 }
