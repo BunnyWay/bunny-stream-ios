@@ -483,11 +483,18 @@ private extension DefaultLiveStreamRepository {
 
   /// Runs an operation, converting anything the generated client throws — transport failures,
   /// decoding failures — into ``BunnyLiveStreamError``. Errors already of that type pass through.
+  ///
+  /// An error for a status the operation documents without a body (such as 400) gets the server's
+  /// reason as its message, read by ``ServerErrorReasonMiddleware``. 401, 403 and 404 keep their
+  /// generic wording.
   func perform<T>(_ operation: () async throws -> T) async throws -> T {
+    let recorder = ServerErrorReasonRecorder()
     do {
-      return try await operation()
+      return try await ServerErrorReasonRecorder.$current.withValue(recorder) {
+        try await operation()
+      }
     } catch let error as BunnyLiveStreamError {
-      throw error
+      throw error.withServerReason(recorder.reason)
     } catch is CancellationError {
       throw BunnyLiveStreamError(kind: .transport, message: "The request was cancelled.")
     } catch let error as ClientError {
@@ -510,7 +517,8 @@ private extension DefaultLiveStreamRepository {
     }
   }
 
-  /// Reads an undocumented response, keeping its status code and whatever body text came with it.
+  /// Reads an undocumented response, keeping its status code and the server's reason, or the
+  /// body text when it has no recognisable reason.
   func undocumented(
     _ statusCode: Int,
     _ payload: UndocumentedPayload
@@ -520,7 +528,7 @@ private extension DefaultLiveStreamRepository {
        let data = try? await Data(collecting: body, upTo: 4096),
        let text = String(data: data, encoding: .utf8),
        !text.isEmpty {
-      message = text
+      message = ServerErrorReason.parse(text) ?? text
     }
     return .forStatusCode(statusCode, message: message)
   }

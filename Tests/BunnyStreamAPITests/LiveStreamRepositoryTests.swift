@@ -476,4 +476,70 @@ final class LiveStreamRepositoryTests: XCTestCase {
       XCTAssertTrue(error.isPermanent)
     }
   }
+
+  // MARK: - Server reason
+
+  func testRefusedPatchCarriesServerReason() async throws {
+    let json = #"{"data":["An event may span at most 12 hours."],"success":false,"message":"Invalid request"}"#
+    let (repository, _) = makeRepository(status: .badRequest, json: json)
+
+    do {
+      _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(scheduledEndTime: .set(referenceDate)))
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .invalidRequest)
+      XCTAssertEqual(error.message, "An event may span at most 12 hours.")
+      XCTAssertEqual(error.errorDescription, "An event may span at most 12 hours.")
+    }
+  }
+
+  func testUndocumentedStatusUsesServerReason() async throws {
+    let json = #"{"success":false,"message":"The maximum of 3 concurrent live streams was reached."}"#
+    let (repository, _) = makeRepository(status: .tooManyRequests, json: json)
+
+    do {
+      _ = try await repository.createLiveStream(libraryId: 1, request: BunnyLiveStreamCreateRequest(title: "x"))
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.statusCode, 429)
+      XCTAssertEqual(error.message, "The maximum of 3 concurrent live streams was reached.")
+    }
+  }
+
+  func testDocumentedServerErrorCarriesReason() async throws {
+    let (repository, _) = makeRepository(status: .internalServerError, json: #"{"message":"Ingest is unavailable"}"#)
+
+    do {
+      _ = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .server)
+      XCTAssertEqual(error.message, "Ingest is unavailable")
+    }
+  }
+
+  func testUnauthorizedKeepsGenericWording() async throws {
+    let (repository, _) = makeRepository(status: .unauthorized, json: #"{"message":"Authorization has been denied"}"#)
+
+    do {
+      _ = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .unauthorized)
+      XCTAssertNil(error.message)
+    }
+  }
+
+  func testGeneratedClientStillSeesErrorBodyOutsideTheRepository() async throws {
+    let transport = StubTransport(status: .init(code: 418), json: #"{"detail":"teapot"}"#)
+    let api = BunnyStreamAPI(accessKey: "k", transport: transport)
+
+    let output = try await api.client.liveStreamGet(path: .init(libraryId: 1, streamId: "g"))
+
+    guard case .undocumented(418, let payload) = output, let body = payload.body else {
+      return XCTFail("Expected an undocumented 418 with a body")
+    }
+    let text = String(decoding: try await Data(collecting: body, upTo: 4096), as: UTF8.self)
+    XCTAssertEqual(text, #"{"detail":"teapot"}"#)
+  }
 }
