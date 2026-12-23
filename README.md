@@ -532,7 +532,8 @@ Every method throws `BunnyLiveStreamError`.
 | `listLiveStreams(libraryId:page:itemsPerPage:search:orderBy:)` | `BunnyLiveStreamList` | Lists live streams in a library. Pass `nil` for any parameter to accept the server default. |
 | `getLiveStream(libraryId:streamId:)` | `BunnyLiveStream` | Fetches a single live stream by its GUID. |
 | `createLiveStream(libraryId:request:)` | `BunnyLiveStream` | Creates a live stream. Returns the created stream, so the assigned id and stream key are available without a follow-up fetch. |
-| `updateLiveStream(libraryId:streamId:request:)` | `BunnyLiveStream` | Updates a live stream and returns the updated version. |
+| `updateLiveStream(libraryId:streamId:patch:)` | `BunnyLiveStream` | Changes only the fields set in a `BunnyLiveStreamPatch`, including removing a value, and returns the updated stream. |
+| `updateLiveStream(libraryId:streamId:request:)` | `BunnyLiveStream` | Deprecated: use the `patch:` version. Sends the request's non-nil fields the same way; it can't remove a value. |
 | `deleteLiveStream(libraryId:streamId:)` | — | Permanently deletes a live stream. Any recorded VOD stays in the library. |
 | `startLiveStream(libraryId:streamId:)` | — | Takes the stream live. Call once the encoder is connected and the stream is in `.preview`; it moves to `.running`. |
 | `stopLiveStream(libraryId:streamId:)` | — | Stops the stream. The ingest server cuts the publish, and with `recordVod` enabled the stream is converted to a VOD. Cannot be undone. |
@@ -578,6 +579,32 @@ try await streams.stopLiveStream(libraryId: libraryId, streamId: streamId)
 ```
 
 Model fields such as `id`, `streamKey` and `primaryIngestUrl` are optional, because the API does not guarantee them on every response shape.
+
+#### Changing a stream
+
+`updateLiveStream(libraryId:streamId:patch:)` sends only the fields set on a `BunnyLiveStreamPatch` and returns the updated stream. Fields that can be removed are a `BunnyLiveStreamPatch.Field`: `.unchanged` (the default, not sent), `.set(value)` or `.removed` (sent as `null`). That is how you clear a scheduled start or end — the end also while the stream is running — a description, a trailer or the outputs.
+
+```swift
+var patch = BunnyLiveStreamPatch()
+patch.scheduledEndTime = .set(endOfShow)   // move the end
+patch.scheduledStartTime = .removed        // stop auto-starting
+patch.description = .removed               // clear the description
+
+let updated = try await streams.updateLiveStream(libraryId: libraryId, streamId: streamId, patch: patch)
+```
+
+The server's rules: while a stream is `.running` only the title, description and end time can change; the type changes only before the stream has ever started; an event may span at most 12 hours between its start and end; and removing the start also turns the countdown off. A refused patch throws `BunnyLiveStreamError` with kind `.invalidRequest` and the server's reason as its message, and changes nothing.
+
+#### 24/7 channels
+
+`BunnyLiveStreamCreateRequest.streamType` picks a one-off `.event` (the default) or a 24/7 `.channel`, read back from `BunnyLiveStream.streamType`. A channel has no publishing time limit and no 12-hour limit on its schedule, but it can't record a VOD. With `autoStartOnIngestDetected` the stream goes live as soon as the encoder sends video, without a `startLiveStream` call.
+
+```swift
+let channel = try await streams.createLiveStream(
+  libraryId: libraryId,
+  request: BunnyLiveStreamCreateRequest(title: "Lobby camera", streamType: .channel, autoStartOnIngestDetected: true)
+)
+```
 
 #### Stream status
 
@@ -655,7 +682,7 @@ do {
 }
 ```
 
-`BunnyLiveStreamError` conforms to `LocalizedError`, so `error.localizedDescription` gives a usable message — the server's own text when there is one, otherwise a description of the kind with the status code appended.
+`BunnyLiveStreamError` conforms to `LocalizedError`, so `error.localizedDescription` gives a usable message — the server's own reason when there is one (for example "The maximum of 3 concurrent live streams was reached" or why a patch was refused), otherwise a description of the kind with the status code appended. 401, 403 and 404 keep the generic wording.
 
 ### Uploads
 

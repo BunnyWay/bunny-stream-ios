@@ -27,7 +27,25 @@ public protocol LiveStreamRepository: Sendable {
     request: BunnyLiveStreamCreateRequest
   ) async throws -> BunnyLiveStream
 
+  /// Changes only the fields set in `patch` and returns the updated stream.
+  ///
+  /// Unlike ``updateLiveStream(libraryId:streamId:request:)`` it can also remove a value, such as
+  /// a scheduled start or end time (the end also while the stream is running), a description, a
+  /// trailer or the outputs. See ``BunnyLiveStreamPatch`` for the rules the server applies. A
+  /// refused patch throws ``BunnyLiveStreamError`` with
+  /// ``BunnyLiveStreamError/Kind/invalidRequest`` and changes nothing.
+  func updateLiveStream(
+    libraryId: Int,
+    streamId: String,
+    patch: BunnyLiveStreamPatch
+  ) async throws -> BunnyLiveStream
+
   /// Updates a live stream and returns the updated version.
+  ///
+  /// Sends the request's non-nil fields as a ``BunnyLiveStreamPatch``, since the API's `PUT` is
+  /// deprecated. It can't remove a value: use
+  /// ``updateLiveStream(libraryId:streamId:patch:)`` for that.
+  @available(*, deprecated, message: "Use updateLiveStream(libraryId:streamId:patch:), which can also remove values.")
   func updateLiveStream(
     libraryId: Int,
     streamId: String,
@@ -189,12 +207,12 @@ public struct DefaultLiveStreamRepository: LiveStreamRepository {
   public func updateLiveStream(
     libraryId: Int,
     streamId: String,
-    request: BunnyLiveStreamUpdateRequest
+    patch: BunnyLiveStreamPatch
   ) async throws -> BunnyLiveStream {
     try await perform {
-      let output = try await client.liveStreamUpdate(
+      let output = try await client.liveStreamPatch(
         path: .init(libraryId: Int64(libraryId), streamId: streamId),
-        body: .json(request.apiModel)
+        body: .applicationMergePatchJson(patch.apiModel)
       )
       switch output {
       case .ok(let response):
@@ -212,6 +230,17 @@ public struct DefaultLiveStreamRepository: LiveStreamRepository {
         throw await undocumented(statusCode, payload)
       }
     }
+  }
+
+  @available(*, deprecated, message: "Use updateLiveStream(libraryId:streamId:patch:), which can also remove values.")
+  public func updateLiveStream(
+    libraryId: Int,
+    streamId: String,
+    request: BunnyLiveStreamUpdateRequest
+  ) async throws -> BunnyLiveStream {
+    // The API's PUT is deprecated. The same non-nil fields sent as a merge patch change exactly
+    // what the PUT did.
+    try await updateLiveStream(libraryId: libraryId, streamId: streamId, patch: BunnyLiveStreamPatch(request))
   }
 
   public func deleteLiveStream(libraryId: Int, streamId: String) async throws {
@@ -454,11 +483,18 @@ private extension DefaultLiveStreamRepository {
 
   /// Runs an operation, converting anything the generated client throws — transport failures,
   /// decoding failures — into ``BunnyLiveStreamError``. Errors already of that type pass through.
+  ///
+  /// An error for a status the operation documents without a body (such as 400) gets the server's
+  /// reason as its message, read by ``ServerErrorReasonMiddleware``. 401, 403 and 404 keep their
+  /// generic wording.
   func perform<T>(_ operation: () async throws -> T) async throws -> T {
+    let recorder = ServerErrorReasonRecorder()
     do {
-      return try await operation()
+      return try await ServerErrorReasonRecorder.$current.withValue(recorder) {
+        try await operation()
+      }
     } catch let error as BunnyLiveStreamError {
-      throw error
+      throw error.withServerReason(recorder.reason)
     } catch is CancellationError {
       throw BunnyLiveStreamError(kind: .transport, message: "The request was cancelled.")
     } catch let error as ClientError {
@@ -481,7 +517,8 @@ private extension DefaultLiveStreamRepository {
     }
   }
 
-  /// Reads an undocumented response, keeping its status code and whatever body text came with it.
+  /// Reads an undocumented response, keeping its status code and the server's reason, or the
+  /// body text when it has no recognisable reason.
   func undocumented(
     _ statusCode: Int,
     _ payload: UndocumentedPayload
@@ -491,7 +528,7 @@ private extension DefaultLiveStreamRepository {
        let data = try? await Data(collecting: body, upTo: 4096),
        let text = String(data: data, encoding: .utf8),
        !text.isEmpty {
-      message = text
+      message = ServerErrorReason.parse(text) ?? text
     }
     return .forStatusCode(statusCode, message: message)
   }

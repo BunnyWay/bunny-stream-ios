@@ -6,7 +6,8 @@ import UIKit
 
 struct CreateLiveStreamView: View {
     let viewModel: LiveStreamListViewModel
-    /// When set, the form edits this existing stream (PUT) instead of creating a new one.
+    /// When set, the form edits this existing stream (PATCH, only the changed fields) instead of
+    /// creating a new one.
     let editingStream: BunnyLiveStream?
     let onCreated: () async -> Void
 
@@ -17,6 +18,10 @@ struct CreateLiveStreamView: View {
     @State private var scheduledTimeZone: TimeZone = .current
     @State private var isPickingTimeZone = false
     @State private var enableCountdown = false
+    @State private var endEnabled = false
+    @State private var scheduledEndDate = Date().addingTimeInterval(2 * 3600)
+    @State private var isChannel = false
+    @State private var autoStart = false
     @State private var dvrEnabled = false
     @State private var dvrWindowSeconds = 3600
     @State private var recordVod = false
@@ -43,6 +48,28 @@ struct CreateLiveStreamView: View {
         return stream.status == .created || stream.status == .scheduled
     }
 
+    /// Whether the stream has ever gone past "created/scheduled". The API refuses a type change
+    /// from then on (and while an encoder is connected, which `.preview` covers).
+    private var hasStarted: Bool {
+        guard let stream = editingStream else { return false }
+        if stream.startedAt != nil { return true }
+        return ![.created, .scheduled, .unknown].contains(stream.status)
+    }
+
+    private var isEnded: Bool {
+        guard let stream = editingStream else { return false }
+        return stream.status == .ended || stream.status == .vodProcessing
+    }
+
+    /// The type is locked once the stream has started.
+    private var canEditType: Bool { !hasStarted }
+
+    /// Auto-start can't change while the stream runs, and is moot once it ended.
+    private var canEditAutoStart: Bool { editingStream?.status != .running && !isEnded }
+
+    /// The end time can be moved or removed until the stream has ended, also while it runs.
+    private var canEditEnd: Bool { !isEnded }
+
     init(
         viewModel: LiveStreamListViewModel,
         editingStream: BunnyLiveStream? = nil,
@@ -60,6 +87,12 @@ struct CreateLiveStreamView: View {
             _scheduledDate = State(initialValue: scheduled)
         }
         _enableCountdown = State(initialValue: stream.enableCountdown)
+        if let end = stream.scheduledEndTime {
+            _endEnabled = State(initialValue: true)
+            _scheduledEndDate = State(initialValue: end)
+        }
+        _isChannel = State(initialValue: stream.streamType == .channel)
+        _autoStart = State(initialValue: stream.autoStartOnIngestDetected ?? false)
         _dvrEnabled = State(initialValue: stream.dvrEnabled)
         if stream.dvrWindowSeconds > 0 {
             _dvrWindowSeconds = State(initialValue: stream.dvrWindowSeconds)
@@ -137,6 +170,17 @@ struct CreateLiveStreamView: View {
                         .lineLimit(2...4)
                 }
 
+                Section {
+                    Toggle("24/7 channel", isOn: $isChannel.animation())
+                        .disabled(!canEditType)
+                    Toggle("Start when the encoder connects", isOn: $autoStart)
+                        .disabled(!canEditAutoStart)
+                } header: {
+                    Text("Type")
+                } footer: {
+                    Text(typeFooter)
+                }
+
                 if canSchedule {
                   Section {
                     Toggle("Schedule start time", isOn: $scheduleEnabled.animation())
@@ -147,22 +191,7 @@ struct CreateLiveStreamView: View {
                             in: Date()...,
                             displayedComponents: [.date, .hourAndMinute]
                         )
-                        Button {
-                            isPickingTimeZone = true
-                        } label: {
-                            HStack {
-                                Text("Time zone")
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Text(scheduledTimeZone.identifier.replacingOccurrences(of: "_", with: " "))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        timeZoneRow
                         Toggle("Show countdown in player", isOn: $enableCountdown)
                     }
                   } footer: {
@@ -170,6 +199,25 @@ struct CreateLiveStreamView: View {
                         ? "Stream will start at \(scheduledStartDescription). It will appear as \"Upcoming\" in the dashboard."
                         : "Stream will appear as \"Created\" — start it manually via RTMP.")
                   }
+                }
+
+                if canEditEnd {
+                    Section {
+                        Toggle("Schedule end time", isOn: $endEnabled.animation())
+                        if endEnabled {
+                            DatePicker(
+                                "End time",
+                                selection: $scheduledEndDate,
+                                in: Date()...,
+                                displayedComponents: [.date, .hourAndMinute]
+                            )
+                            if !(canSchedule && scheduleEnabled) {
+                                timeZoneRow
+                            }
+                        }
+                    } footer: {
+                        Text(endFooter)
+                    }
                 }
 
                 Section {
@@ -245,11 +293,14 @@ struct CreateLiveStreamView: View {
                         }
                     }
                     Toggle("Save as VOD after stream ends", isOn: $recordVod)
+                        .disabled(isChannel)
                 } header: {
                     Text("Recording")
                 } footer: {
                     if dvrEnabled {
                         Text("Viewers can rewind up to \(dvrWindowOptions.first(where: { $0.seconds == dvrWindowSeconds })?.label ?? "") during the live stream.")
+                    } else if isChannel {
+                        Text("A 24/7 channel can't be saved as a VOD.")
                     }
                 }
 
@@ -304,6 +355,10 @@ struct CreateLiveStreamView: View {
             .sheet(isPresented: $isPickingTimeZone) {
                 TimezonePickerView(selected: $scheduledTimeZone)
             }
+            .onChange(of: isChannel) { channel in
+                // The API refuses VOD recording for a 24/7 channel.
+                if channel { recordVod = false }
+            }
             .onChange(of: thumbnailPickerItem) { item in
                 Task {
                     guard let data = try? await item?.loadTransferable(type: Data.self) else { return }
@@ -345,23 +400,75 @@ struct CreateLiveStreamView: View {
 
     /// Reinterprets the wall-clock value the user picked (displayed in the device time zone)
     /// as belonging to the selected time zone, yielding the correct absolute instant.
-    private var resolvedScheduledStartTime: Date {
+    private func resolvedInSelectedTimeZone(_ date: Date) -> Date {
         var deviceCalendar = Calendar(identifier: .gregorian)
         deviceCalendar.timeZone = .current
         let comps = deviceCalendar.dateComponents(
-            [.year, .month, .day, .hour, .minute], from: scheduledDate
+            [.year, .month, .day, .hour, .minute], from: date
         )
         var targetCalendar = Calendar(identifier: .gregorian)
         targetCalendar.timeZone = scheduledTimeZone
-        return targetCalendar.date(from: comps) ?? scheduledDate
+        return targetCalendar.date(from: comps) ?? date
     }
 
-    private var scheduledStartDescription: String {
+    private var resolvedScheduledStartTime: Date { resolvedInSelectedTimeZone(scheduledDate) }
+
+    private var resolvedScheduledEndTime: Date { resolvedInSelectedTimeZone(scheduledEndDate) }
+
+    private func describeInSelectedTimeZone(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         formatter.timeZone = scheduledTimeZone
-        return formatter.string(from: resolvedScheduledStartTime)
+        return formatter.string(from: date)
+    }
+
+    private var scheduledStartDescription: String { describeInSelectedTimeZone(resolvedScheduledStartTime) }
+
+    private var timeZoneRow: some View {
+        Button {
+            isPickingTimeZone = true
+        } label: {
+            HStack {
+                Text("Time zone")
+                    .foregroundStyle(.primary)
+                Spacer()
+                Text(scheduledTimeZone.identifier.replacingOccurrences(of: "_", with: " "))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var typeFooter: String {
+        var lines: [String] = []
+        lines.append(isChannel
+            ? "24/7: no publishing time limit and no 12-hour limit on the schedule, but no VOD recording."
+            : "Event: a one-off broadcast. With both a start and an end, it may span at most 12 hours.")
+        if autoStart {
+            lines.append("Goes live as soon as the encoder sends video, unless a scheduled start is still ahead.")
+        }
+        if isEditing, !canEditType {
+            lines.append("The type can't change once the stream has started.")
+        }
+        if isEditing, editingStream?.status == .running {
+            lines.append("While the stream runs only the name, description and end time can change.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private var endFooter: String {
+        if endEnabled {
+            return "The stream stops by itself at \(describeInSelectedTimeZone(resolvedScheduledEndTime))."
+        }
+        if editingStream?.scheduledEndTime != nil {
+            return "Saving removes the scheduled end. A running stream keeps going."
+        }
+        return "No scheduled end: the stream runs until it's stopped."
     }
 
     @ViewBuilder
@@ -419,31 +526,41 @@ struct CreateLiveStreamView: View {
         do {
             let streamId: String
             if let editingStream {
-                _ = try await viewModel.update(
-                    stream: editingStream,
-                    name: trimmedName,
+                let form = LiveStreamEditForm(
+                    title: trimmedName,
                     description: trimmedDescription,
-                    scheduledStartTime: (canSchedule && scheduleEnabled) ? resolvedScheduledStartTime : nil,
-                    enableCountdown: canSchedule && scheduleEnabled && enableCountdown,
+                    canSchedule: canSchedule,
+                    scheduledStartTime: scheduleEnabled ? resolvedScheduledStartTime : nil,
+                    enableCountdown: enableCountdown,
+                    canEditEnd: canEditEnd,
+                    scheduledEndTime: endEnabled ? resolvedScheduledEndTime : nil,
                     dvrEnabled: dvrEnabled,
-                    dvrWindowSeconds: dvrEnabled ? dvrWindowSeconds : nil,
+                    dvrWindowSeconds: dvrWindowSeconds,
                     recordVod: recordVod,
-                    trailerVideoId: trailerEnabled ? trailerVideoId : nil,
                     isPublic: isPublic,
-                    rtmpOutputs: outputs
+                    trailerVideoId: trailerEnabled && !trailerVideoId.isEmpty ? trailerVideoId : nil,
+                    outputs: outputs,
+                    canEditType: canEditType,
+                    streamType: isChannel ? .channel : .event,
+                    canEditAutoStart: canEditAutoStart,
+                    autoStart: autoStart
                 )
+                _ = try await viewModel.update(stream: editingStream, patch: form.patch(from: editingStream))
                 streamId = editingStream.id ?? ""
             } else {
                 let created = try await viewModel.create(
                     name: trimmedName,
                     description: trimmedDescription,
                     scheduledStartTime: (canSchedule && scheduleEnabled) ? resolvedScheduledStartTime : nil,
+                    scheduledEndTime: endEnabled ? resolvedScheduledEndTime : nil,
                     enableCountdown: canSchedule && scheduleEnabled && enableCountdown,
                     dvrEnabled: dvrEnabled,
                     dvrWindowSeconds: dvrEnabled ? dvrWindowSeconds : nil,
                     recordVod: recordVod,
                     trailerVideoId: trailerEnabled ? trailerVideoId : nil,
-                    rtmpOutputs: outputs
+                    rtmpOutputs: outputs,
+                    streamType: isChannel ? .channel : .event,
+                    autoStartOnIngestDetected: autoStart
                 )
                 streamId = created.id ?? ""
             }
@@ -492,4 +609,95 @@ private struct RTMPOutputEntry: Identifiable {
     let id = UUID()
     var url: String = ""
     var key: String = ""
+}
+
+/// What the edit form holds, turned into a patch of only what changed against the stream it was
+/// opened with. Editing a running stream then doesn't resend fields the server locks while it runs,
+/// and a value the user cleared is removed instead of being left as it was.
+struct LiveStreamEditForm {
+    var title: String
+    var description: String
+    var canSchedule: Bool
+    var scheduledStartTime: Date?
+    var enableCountdown: Bool
+    var canEditEnd: Bool
+    var scheduledEndTime: Date?
+    var dvrEnabled: Bool
+    var dvrWindowSeconds: Int
+    var recordVod: Bool
+    var isPublic: Bool
+    var trailerVideoId: String?
+    var outputs: [BunnyRtmpOutput]
+    var canEditType: Bool
+    var streamType: BunnyLiveStreamType
+    var canEditAutoStart: Bool
+    var autoStart: Bool
+
+    func patch(from stream: BunnyLiveStream) -> BunnyLiveStreamPatch {
+        var patch = BunnyLiveStreamPatch()
+        if title != (stream.title ?? "") {
+            patch.title = title
+        }
+        patch.description = Self.change(from: stream.description, to: description.isEmpty ? nil : description)
+        if canSchedule {
+            patch.scheduledStartTime = Self.change(from: stream.scheduledStartTime, to: scheduledStartTime)
+            // Removing the start turns the countdown off on the server, which refuses an explicit
+            // `enableCountdown` in the same patch.
+            if scheduledStartTime != nil, enableCountdown != stream.enableCountdown {
+                patch.enableCountdown = enableCountdown
+            }
+        }
+        if canEditEnd {
+            patch.scheduledEndTime = Self.change(from: stream.scheduledEndTime, to: scheduledEndTime)
+        }
+        if dvrEnabled != stream.dvrEnabled {
+            patch.dvrEnabled = dvrEnabled
+        }
+        if dvrEnabled, dvrWindowSeconds != stream.dvrWindowSeconds {
+            patch.dvrWindowSeconds = dvrWindowSeconds
+        }
+        if recordVod != stream.recordVod {
+            patch.recordVod = recordVod
+        }
+        if isPublic != stream.isPublic {
+            patch.isPublic = isPublic
+        }
+        let storedTrailer = stream.preStreamTrailerVideoId.flatMap { $0.isEmpty ? nil : $0 }
+        patch.preStreamTrailerVideoId = Self.change(from: storedTrailer, to: trailerVideoId)
+        if Self.normalized(outputs) != Self.normalized(stream.rtmpOutputs) {
+            patch.rtmpOutputs = outputs.isEmpty ? .removed : .set(outputs)
+        }
+        if canEditType, streamType != stream.streamType {
+            patch.streamType = streamType
+        }
+        if canEditAutoStart, autoStart != (stream.autoStartOnIngestDetected ?? false) {
+            patch.autoStartOnIngestDetected = autoStart
+        }
+        return patch
+    }
+
+    private static func change(from stored: String?, to value: String?) -> BunnyLiveStreamPatch.Field<String> {
+        switch (stored.flatMap { $0.isEmpty ? nil : $0 }, value) {
+        case (nil, nil): return .unchanged
+        case (.some, nil): return .removed
+        case (let old, .some(let new)): return old == new ? .unchanged : .set(new)
+        }
+    }
+
+    /// The pickers work to the minute, so a time within a minute of the stored one is unchanged.
+    private static func change(from stored: Date?, to value: Date?) -> BunnyLiveStreamPatch.Field<Date> {
+        switch (stored, value) {
+        case (nil, nil): return .unchanged
+        case (.some, nil): return .removed
+        case (let old, .some(let new)):
+            if let old, abs(old.timeIntervalSince(new)) < 60 { return .unchanged }
+            return .set(new)
+        }
+    }
+
+    private static func normalized(_ outputs: [BunnyRtmpOutput]) -> [[String]] {
+        outputs
+            .map { [$0.endpoint ?? "", $0.streamKey ?? ""] }
+            .filter { $0 != ["", ""] }
+    }
 }

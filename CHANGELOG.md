@@ -30,8 +30,34 @@ All notable changes to Bunny Stream iOS are documented in this file. The format 
 - `pullZoneId` on `BunnyLiveStreamPlayData` and `LiveStreamPlayData`: the library's pull zone, as
   the `/play` endpoints return it.
 
+- 24/7 live streams: `BunnyLiveStreamType.channel`, next to the default `.event`. Set it with
+  `BunnyLiveStreamCreateRequest.streamType` and read it from `BunnyLiveStream.streamType`. A
+  channel has no publishing time limit and no 12-hour limit on its schedule, but it can't record a
+  VOD. A type the SDK doesn't know yet reads as `.event`.
+- `BunnyLiveStreamCreateRequest.autoStartOnIngestDetected` and
+  `BunnyLiveStream.autoStartOnIngestDetected`: the stream goes live as soon as the encoder sends
+  video, without a `startLiveStream` call.
+- `updateLiveStream(libraryId:streamId:patch:)` with a `BunnyLiveStreamPatch` changes only the
+  fields you set and returns the updated stream. A field set to `.removed` is cleared, so you can
+  now remove a scheduled start or end time (the end also while the stream is live), a description,
+  a trailer or the outputs. It is a new requirement of `LiveStreamRepository`: a type of your own
+  that conforms to the protocol, such as a test double, has to add it.
+- The Example App's live stream editor has 24/7 and auto-start switches and an end time that can
+  be set, moved and removed, also on a running stream. Saving sends only the fields that changed.
+
 ### Changed
 
+- `updateLiveStream(libraryId:streamId:request:)` is deprecated in favour of the `patch:` version.
+  It keeps working: it now sends the same non-nil fields through the API's `PATCH` call, because
+  the `PUT` it used is deprecated in the Stream API.
+- Live stream outputs are sent and read as `outputs`, which replaced the deprecated `rtmpOutputs`
+  in the Stream API. Responses that only carry `rtmpOutputs` are still read.
+  `BunnyLiveStream.rtmpOutputs` and the request properties keep their names.
+- `BunnyLiveStreamError.message` now carries the server's reason when the response has one, for
+  example why a patch was refused (such as the 12-hour limit for an event) or "The maximum of 3
+  concurrent live streams was reached", including for statuses such as 400 that used to come back
+  without a message. 401, 403 and 404 keep their generic wording. Calls made through
+  `BunnyStreamAPI.client` directly are unchanged.
 - CMCD on live manifest and segment requests carries three new keys, as the Android SDK sends
   them: `br`, the bitrate of the variant a video, init or audio segment belongs to, from its HLS
   master playlist; `d`, the duration of an audio or video segment, from its media playlist; and

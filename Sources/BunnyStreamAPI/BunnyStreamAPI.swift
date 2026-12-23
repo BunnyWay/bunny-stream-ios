@@ -60,7 +60,7 @@ public class BunnyStreamAPI {
       serverURL: try! Servers.Server1.url(),
       configuration: Configuration(dateTranscoder: CustomISO8601DateTranscoder()),
       transport: transport,
-      middlewares: [AuthenticationMiddleware(accessKey: accessKey)]
+      middlewares: [AuthenticationMiddleware(accessKey: accessKey), ServerErrorReasonMiddleware()]
     )
   }
 }

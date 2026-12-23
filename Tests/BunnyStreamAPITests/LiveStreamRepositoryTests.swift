@@ -13,6 +13,14 @@ private struct StubTransport: ClientTransport {
 
   final class URLBox: @unchecked Sendable {
     var value: URL?
+    var method: HTTPRequest.Method?
+    var contentType: String?
+    var body: Data?
+
+    /// The request body parsed as a JSON object.
+    var jsonBody: [String: Any]? {
+      body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
   }
 
   init(status: HTTPResponse.Status, json: String? = nil) {
@@ -27,6 +35,11 @@ private struct StubTransport: ClientTransport {
     operationID: String
   ) async throws -> (HTTPResponse, HTTPBody?) {
     recordedPath.value = URL(string: request.path ?? "", relativeTo: baseURL)
+    recordedPath.method = request.method
+    recordedPath.contentType = request.headerFields[.contentType]
+    if let body {
+      recordedPath.body = try await Data(collecting: body, upTo: 1_000_000)
+    }
     guard let json else {
       return (HTTPResponse(status: status), nil)
     }
@@ -305,5 +318,228 @@ final class LiveStreamRepositoryTests: XCTestCase {
     let (repository, _) = makeRepository(status: .noContent)
 
     try await repository.deleteThumbnail(libraryId: 1, streamId: "g")
+  }
+
+  // MARK: - Stream type, auto-start and outputs
+
+  func testStreamTypeAutoStartAndOutputsDecode() async throws {
+    let json = """
+    {
+      "guid": "g",
+      "streamType": 1,
+      "autoStartOnIngestDetected": true,
+      "outputs": [{ "endpoint": "rtmp://new.example.com/app", "streamKey": "new-key" }],
+      "rtmpOutputs": [{ "endpoint": "rtmp://old.example.com/app", "streamKey": "old-key" }]
+    }
+    """
+    let (repository, _) = makeRepository(status: .ok, json: json)
+
+    let stream = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+
+    XCTAssertEqual(stream.streamType, .channel)
+    XCTAssertEqual(stream.autoStartOnIngestDetected, true)
+    XCTAssertEqual(stream.rtmpOutputs, [BunnyRtmpOutput(endpoint: "rtmp://new.example.com/app", streamKey: "new-key")])
+  }
+
+  func testOlderResponseFallsBackToRtmpOutputsAndEvent() async throws {
+    let json = """
+    { "guid": "g", "rtmpOutputs": [{ "endpoint": "rtmp://old.example.com/app", "streamKey": "old-key" }] }
+    """
+    let (repository, _) = makeRepository(status: .ok, json: json)
+
+    let stream = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+
+    XCTAssertEqual(stream.streamType, .event)
+    XCTAssertNil(stream.autoStartOnIngestDetected)
+    XCTAssertEqual(stream.rtmpOutputs, [BunnyRtmpOutput(endpoint: "rtmp://old.example.com/app", streamKey: "old-key")])
+  }
+
+  func testUnknownStreamTypeReadsAsEvent() {
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: 7), .event)
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: nil), .event)
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: 0), .event)
+    XCTAssertEqual(BunnyLiveStreamType(apiValue: 1), .channel)
+  }
+
+  func testCreateSendsStreamTypeAutoStartAndOutputs() async throws {
+    let (repository, transport) = makeRepository(status: .created, json: #"{"guid":"g","streamType":1}"#)
+    let request = BunnyLiveStreamCreateRequest(
+      title: "24/7",
+      rtmpOutputs: [BunnyRtmpOutput(endpoint: "rtmp://out.example.com/app", streamKey: "k")],
+      streamType: .channel,
+      autoStartOnIngestDetected: true
+    )
+
+    _ = try await repository.createLiveStream(libraryId: 1, request: request)
+
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertEqual(body["streamType"] as? Int, 1)
+    XCTAssertEqual(body["autoStartOnIngestDetected"] as? Bool, true)
+    XCTAssertNil(body["rtmpOutputs"])
+    let outputs = try XCTUnwrap(body["outputs"] as? [[String: Any]])
+    XCTAssertEqual(outputs.first?["endpoint"] as? String, "rtmp://out.example.com/app")
+  }
+
+  func testCreateLeavesUnsetTypeAndAutoStartOut() async throws {
+    let (repository, transport) = makeRepository(status: .created, json: #"{"guid":"g"}"#)
+
+    _ = try await repository.createLiveStream(libraryId: 1, request: BunnyLiveStreamCreateRequest(title: "Show"))
+
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertNil(body["streamType"])
+    XCTAssertNil(body["autoStartOnIngestDetected"])
+    XCTAssertNil(body["outputs"])
+  }
+
+  // MARK: - Patch
+
+  func testPatchSendsMergePatchWithValuesAndNulls() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g","title":"New"}"#)
+    var patch = BunnyLiveStreamPatch(title: "New")
+    patch.description = .removed
+    patch.scheduledStartTime = .removed
+    patch.scheduledEndTime = .set(referenceDate)
+    patch.streamType = .channel
+    patch.recordVod = false
+
+    let stream = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: patch)
+
+    XCTAssertEqual(stream.title, "New")
+    XCTAssertEqual(transport.recordedPath.method, .patch)
+    XCTAssertEqual(transport.recordedPath.value?.path, "/library/1/live/g")
+    XCTAssertEqual(transport.recordedPath.contentType, "application/merge-patch+json; charset=utf-8")
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertEqual(Set(body.keys), ["title", "description", "scheduledStartTime", "scheduledEndTime", "streamType", "recordVod"])
+    XCTAssertEqual(body["title"] as? String, "New")
+    XCTAssertTrue(body["description"] is NSNull)
+    XCTAssertTrue(body["scheduledStartTime"] is NSNull)
+    XCTAssertEqual(body["scheduledEndTime"] as? String, "2026-07-01T08:20:00.000Z")
+    XCTAssertEqual(body["streamType"] as? Int, 1)
+    XCTAssertEqual(body["recordVod"] as? Bool, false)
+  }
+
+  func testPatchSendsOutputsAndRemovesThem() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g"}"#)
+    let outputs = [BunnyRtmpOutput(endpoint: "rtmp://out.example.com/app", streamKey: nil)]
+
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(rtmpOutputs: .set(outputs)))
+    let sent = try XCTUnwrap(transport.recordedPath.jsonBody?["outputs"] as? [[String: Any]])
+    XCTAssertEqual(sent.count, 1)
+    XCTAssertEqual(sent.first?["endpoint"] as? String, "rtmp://out.example.com/app")
+    XCTAssertNil(sent.first?["streamKey"])
+    XCTAssertNil(transport.recordedPath.jsonBody?["rtmpOutputs"])
+
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(rtmpOutputs: .removed))
+    XCTAssertTrue(transport.recordedPath.jsonBody?["outputs"] is NSNull)
+  }
+
+  func testEmptyPatchSendsEmptyObject() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g"}"#)
+    let patch = BunnyLiveStreamPatch()
+
+    XCTAssertTrue(patch.isEmpty)
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: patch)
+    XCTAssertEqual(transport.recordedPath.jsonBody?.isEmpty, true)
+  }
+
+  func testPatchIsNotEmptyWhenOnlyARemovalIsSet() {
+    XCTAssertFalse(BunnyLiveStreamPatch(scheduledEndTime: .removed).isEmpty)
+  }
+
+  @available(*, deprecated)
+  func testDeprecatedUpdateSendsNonNilFieldsThroughPatch() async throws {
+    let (repository, transport) = makeRepository(status: .ok, json: #"{"guid":"g"}"#)
+    let request = BunnyLiveStreamUpdateRequest(
+      title: "Show",
+      scheduledEndTime: referenceDate,
+      dvrEnabled: true,
+      rtmpOutputs: [BunnyRtmpOutput(endpoint: "rtmp://out.example.com/app", streamKey: "k")]
+    )
+
+    _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", request: request)
+
+    XCTAssertEqual(transport.recordedPath.method, .patch)
+    let body = try XCTUnwrap(transport.recordedPath.jsonBody)
+    XCTAssertEqual(Set(body.keys), ["title", "scheduledEndTime", "dvrEnabled", "outputs"])
+    XCTAssertFalse(body.values.contains { $0 is NSNull })
+  }
+
+  func testRefusedPatchIsInvalidRequest() async throws {
+    let (repository, _) = makeRepository(status: .badRequest)
+
+    do {
+      _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(title: "x"))
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .invalidRequest)
+      XCTAssertEqual(error.statusCode, 400)
+      XCTAssertTrue(error.isPermanent)
+    }
+  }
+
+  // MARK: - Server reason
+
+  func testRefusedPatchCarriesServerReason() async throws {
+    let json = #"{"data":["An event may span at most 12 hours."],"success":false,"message":"Invalid request"}"#
+    let (repository, _) = makeRepository(status: .badRequest, json: json)
+
+    do {
+      _ = try await repository.updateLiveStream(libraryId: 1, streamId: "g", patch: BunnyLiveStreamPatch(scheduledEndTime: .set(referenceDate)))
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .invalidRequest)
+      XCTAssertEqual(error.message, "An event may span at most 12 hours.")
+      XCTAssertEqual(error.errorDescription, "An event may span at most 12 hours.")
+    }
+  }
+
+  func testUndocumentedStatusUsesServerReason() async throws {
+    let json = #"{"success":false,"message":"The maximum of 3 concurrent live streams was reached."}"#
+    let (repository, _) = makeRepository(status: .tooManyRequests, json: json)
+
+    do {
+      _ = try await repository.createLiveStream(libraryId: 1, request: BunnyLiveStreamCreateRequest(title: "x"))
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.statusCode, 429)
+      XCTAssertEqual(error.message, "The maximum of 3 concurrent live streams was reached.")
+    }
+  }
+
+  func testDocumentedServerErrorCarriesReason() async throws {
+    let (repository, _) = makeRepository(status: .internalServerError, json: #"{"message":"Ingest is unavailable"}"#)
+
+    do {
+      _ = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .server)
+      XCTAssertEqual(error.message, "Ingest is unavailable")
+    }
+  }
+
+  func testUnauthorizedKeepsGenericWording() async throws {
+    let (repository, _) = makeRepository(status: .unauthorized, json: #"{"message":"Authorization has been denied"}"#)
+
+    do {
+      _ = try await repository.getLiveStream(libraryId: 1, streamId: "g")
+      XCTFail("Expected a failure")
+    } catch let error as BunnyLiveStreamError {
+      XCTAssertEqual(error.kind, .unauthorized)
+      XCTAssertNil(error.message)
+    }
+  }
+
+  func testGeneratedClientStillSeesErrorBodyOutsideTheRepository() async throws {
+    let transport = StubTransport(status: .init(code: 418), json: #"{"detail":"teapot"}"#)
+    let api = BunnyStreamAPI(accessKey: "k", transport: transport)
+
+    let output = try await api.client.liveStreamGet(path: .init(libraryId: 1, streamId: "g"))
+
+    guard case .undocumented(418, let payload) = output, let body = payload.body else {
+      return XCTFail("Expected an undocumented 418 with a body")
+    }
+    let text = String(decoding: try await Data(collecting: body, upTo: 4096), as: UTF8.self)
+    XCTAssertEqual(text, #"{"detail":"teapot"}"#)
   }
 }

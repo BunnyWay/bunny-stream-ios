@@ -13,7 +13,7 @@ Video and collection operations go through ``BunnyStreamAPI/client``, the genera
 - Complete Bunny REST Stream API integration
 - Comprehensive video management capabilities
 - Collection organization and management
-- Live stream management: create, schedule, start, stop, poll, thumbnails
+- Live stream management: create, schedule, update or clear fields, 24/7 channels, start, stop, poll, thumbnails
 - Thumbnail generation and management
 - Analytics and CDN settings control
 - Type-safe Swift API interface
@@ -81,6 +81,32 @@ if status.readyToStart {
 try await streams.stopLiveStream(libraryId: libraryId, streamId: streamId)
 ```
 
+### Changing a stream
+
+`updateLiveStream(libraryId:streamId:patch:)` sends only the fields set on a ``BunnyLiveStreamPatch`` and returns the updated stream. Fields that can be removed are a `BunnyLiveStreamPatch.Field`: `.unchanged` (the default, not sent), `.set(value)` or `.removed` (sent as `null`). That is how you clear a scheduled start or end — the end also while the stream is running — a description, a trailer or the outputs.
+
+```swift
+var patch = BunnyLiveStreamPatch()
+patch.scheduledEndTime = .set(endOfShow)   // move the end
+patch.scheduledStartTime = .removed        // stop auto-starting
+patch.description = .removed               // clear the description
+
+let updated = try await streams.updateLiveStream(libraryId: libraryId, streamId: streamId, patch: patch)
+```
+
+The server's rules: while a stream is `.running` only the title, description and end time can change; the type changes only before the stream has ever started; an event may span at most 12 hours between its start and end; and removing the start also turns the countdown off. A refused patch throws ``BunnyLiveStreamError`` with kind `.invalidRequest` and the server's reason as its message, and changes nothing.
+
+### 24/7 channels
+
+`BunnyLiveStreamCreateRequest.streamType` picks a one-off `.event` (the default) or a 24/7 `.channel`, read back from `BunnyLiveStream.streamType`. A channel has no publishing time limit and no 12-hour limit on its schedule, but it can't record a VOD. With `autoStartOnIngestDetected` the stream goes live as soon as the encoder sends video, without a `startLiveStream` call.
+
+```swift
+let channel = try await streams.createLiveStream(
+  libraryId: libraryId,
+  request: BunnyLiveStreamCreateRequest(title: "Lobby camera", streamType: .channel, autoStartOnIngestDetected: true)
+)
+```
+
 > Note: Optional parameters carry defaults on ``DefaultLiveStreamRepository``, not on the ``LiveStreamRepository`` protocol — a Swift protocol requirement cannot declare them. Code written against the protocol, such as a test double, has to pass every parameter explicitly.
 
 ## Error handling
@@ -135,12 +161,14 @@ do {
 - ``LiveStreamRepository``
 - ``DefaultLiveStreamRepository``
 - ``BunnyLiveStreamCreateRequest``
+- ``BunnyLiveStreamPatch``
 - ``BunnyLiveStreamUpdateRequest``
 
 ### Live stream models
 
 - ``BunnyLiveStream``
 - ``BunnyLiveStreamStatus``
+- ``BunnyLiveStreamType``
 - ``BunnyLiveStreamList``
 - ``BunnyLiveStreamPlayData``
 - ``BunnyLiveStreamIngestStatus``

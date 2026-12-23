@@ -1254,7 +1254,7 @@ paths:
       tags:
         - Manage Live Streams
       summary: Update Live Stream
-      description: Updates an existing live stream with the provided details. Only the fields present in the request body are updated.
+      description: Deprecated, use PATCH. Updates an existing live stream with the provided details. Only the fields present in the request body are updated.
       operationId: LiveStream_Update
       parameters:
         - name: libraryId
@@ -1286,6 +1286,50 @@ paths:
                 $ref: '#/components/schemas/LiveStreamModel'
         '400':
           description: The request was invalid.
+        '401':
+          description: The request authorization failed.
+        '404':
+          description: The requested live stream was not found.
+        '500':
+          description: Internal Server Error.
+      security:
+        - AccessKey: []
+    patch:
+      tags:
+        - Manage Live Streams
+      summary: Patch Live Stream
+      description: 'Changes a live stream with a JSON merge patch (RFC 7396): a field left out is kept, a field with a value is changed, and a field set to null is removed. Returns the updated live stream.'
+      operationId: LiveStream_Patch
+      parameters:
+        - name: libraryId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+          description: The ID of the video library.
+        - name: streamId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The unique identifier of the live stream to change.
+      requestBody:
+        description: The fields to change, with null for the fields to remove.
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/LiveStreamPatchModel'
+        required: true
+      responses:
+        '200':
+          description: The live stream was changed. Returns the updated live stream.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveStreamModel'
+        '400':
+          description: The patch was refused. Nothing was changed.
         '401':
           description: The request authorization failed.
         '404':
@@ -2708,10 +2752,25 @@ components:
           nullable: true
         rtmpOutputs:
           type: array
-          description: The RTMP outputs the incoming stream is forwarded to (up to 4).
+          description: Deprecated, replaced by outputs. The RTMP outputs the incoming stream is forwarded to (up to 4).
           nullable: true
           items:
             $ref: '#/components/schemas/RtmpOutput'
+        outputs:
+          type: array
+          description: The outputs (up to 4) the incoming stream is forwarded to. Replaces rtmpOutputs.
+          nullable: true
+          items:
+            $ref: '#/components/schemas/RtmpOutput'
+        streamType:
+          type: integer
+          description: '0 = Event, 1 = Channel (a 24/7 stream). A plain integer, so a type the SDK does not know yet reads as Event instead of failing to decode.'
+          format: int32
+          nullable: true
+        autoStartOnIngestDetected:
+          type: boolean
+          description: Whether the stream goes Running as soon as the encoder sends media, unless a scheduled start is still ahead.
+          nullable: true
     LiveStreamStatus:
       type: integer
       description: 'The current status of the live stream: 0 = Unknown, 1 = Created, 2 = Scheduled, 3 = Preview, 4 = Running, 5 = Ended, 6 = VodProcessing, 7 = Error.'
@@ -2928,6 +2987,21 @@ components:
           nullable: true
           items:
             $ref: '#/components/schemas/RtmpOutput'
+        outputs:
+          type: array
+          description: The outputs (up to 4) the incoming stream is forwarded to. Replaces rtmpOutputs.
+          nullable: true
+          items:
+            $ref: '#/components/schemas/RtmpOutput'
+        streamType:
+          type: integer
+          description: '0 = Event, 1 = Channel (a 24/7 stream). Defaults to the library default stream type.'
+          format: int32
+          nullable: true
+        autoStartOnIngestDetected:
+          type: boolean
+          description: Whether the stream goes Running as soon as the encoder sends media. Defaults from the library.
+          nullable: true
     RtmpOutput:
       type: object
       description: An RTMP output endpoint that the incoming live stream is forwarded to.
@@ -2941,6 +3015,10 @@ components:
           type: string
           description: The stream key for the RTMP output endpoint.
           nullable: true
+    LiveStreamPatchModel:
+      type: object
+      description: 'A JSON merge patch of a live stream. Writable fields: title, description, collectionId, public, dvrEnabled, dvrWindowSeconds, recordVod, streamType, autoStartOnIngestDetected, scheduledStartTime, scheduledEndTime, enableCountdown, preStreamTrailerVideoId and outputs. Free-form, so null can be sent to remove a value.'
+      additionalProperties: true
     UpdateLiveStreamModel:
       type: object
       description: Schema for updating live stream details. All fields are optional; only the fields present in the request are updated.

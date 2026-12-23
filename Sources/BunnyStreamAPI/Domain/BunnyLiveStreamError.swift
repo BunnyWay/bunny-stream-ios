@@ -64,6 +64,15 @@ public struct BunnyLiveStreamError: Error, Equatable, Sendable {
   }
 }
 
+extension BunnyLiveStreamError {
+  /// This error with the server's `reason` as its message, when it has none yet. Authorization
+  /// and not-found errors keep their generic wording, as on Android.
+  func withServerReason(_ reason: String?) -> BunnyLiveStreamError {
+    guard let reason, message == nil, kind != .unauthorized, kind != .notFound else { return self }
+    return BunnyLiveStreamError(kind: kind, statusCode: statusCode, message: reason)
+  }
+}
+
 extension BunnyLiveStreamError: LocalizedError {
   public var errorDescription: String? {
     if let message, !message.isEmpty {
